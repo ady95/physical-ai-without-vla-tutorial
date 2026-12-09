@@ -11,14 +11,15 @@ from robots.interface import ActionResult, RobotState
 from .scene_spec import BLOCKS, CUBE_SIZE
 
 GRASP_RADIUS_M = 0.015
+HOME_TCP = [0.4632, 0.0053, 0.3836]  # Isaac Sim 준비 자세에서 잰 손가락 끝 위치
+HOME_YAW = 4.3
 
 
 class FakeBackend:
     name = "fake"
 
     def __init__(self):
-        self.tcp = [0.47, 0.0, 0.39]
-        self.yaw = 0.0
+        self.tcp, self.yaw = list(HOME_TCP), HOME_YAW
         self.width = franka.GRIPPER_MAX_WIDTH_M
         self.held = None
         self.objects = {n: list(p) for n, (p, _) in BLOCKS.items()}
@@ -59,5 +60,5 @@ class FakeBackend:
 
     def home(self):
         self.release()
-        self.tcp, self.yaw = [0.47, 0.0, 0.39], 0.0
+        self.tcp, self.yaw = list(HOME_TCP), HOME_YAW
         return self._result(True, "home", "준비 자세")

@@ -28,7 +28,7 @@ PORT = int(os.getenv("ROBOT_PORT", "8800"))
 RECORD = os.getenv("RECORD") == "1"
 FRAMES = "/work/out/frames"
 SCENE_CAM = (np.array([1.40, 0.0, 0.90]), np.array([0.50, -0.05, 0.0]), (480, 640))  # 02-2 장면 카메라
-OVERVIEW_CAM = (np.array([1.15, 0.70, 0.80]), np.array([0.42, -0.12, 0.22]), (720, 1280))
+OVERVIEW_CAM = (np.array([1.30, 0.80, 0.95]), np.array([0.42, -0.10, 0.26]), (720, 1280))  # 팔을 높이 들어도 보이게
 
 
 def look_at_wxyz(eye, target, up=(0.0, 0.0, 1.0)):
@@ -57,14 +57,25 @@ class Recorder:
             cam.camera.enforce_square_pixels(resolutions=[list(res)])
             self.sensors[tag] = CameraSensor(cam, resolution=res, annotators=["rgb"])
         self.frame, self.active, self.calls, self.command = 0, False, 0, ("", "", "")
+        self.ai = None  # annotate로 받은 AI 판단 (02-5부터)
 
     def on_command(self, action, kwargs):
+        if action == "annotate":  # AI 판단 표시만 바꾸고 로봇은 움직이지 않는다
+            self.ai = kwargs
+            self.active = bool(kwargs.get("hold_s"))  # 거절처럼 동작이 없는 장면도 잠시 녹화
+            if self.active:
+                self.command = (kwargs.get("instruction", ""), kwargs.get("call_text", ""), kwargs.get("understanding", ""))
+            return
         if action in ("get_state", "shutdown"):
             self.active = False
             return
         self.calls += 1
         args = ", ".join(f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}" for k, v in kwargs.items())
-        self.command = (action, f"robot.{action}({args})", f"Robot API 호출 #{self.calls}")
+        call = f"robot.{action}({args})"
+        if self.ai:
+            self.command = (self.ai.get("instruction", ""), call, self.ai.get("understanding", ""))
+        else:
+            self.command = (action, call, f"Robot API 호출 #{self.calls}")
         self.active = True
 
     def on_step(self, backend):
@@ -82,7 +93,10 @@ class Recorder:
                 "rows": [["손가락 끝 위치", "({:.3f}, {:.3f}, {:.3f})".format(*tcp)],
                          ["그리퍼 간격", f"{backend.gripper_width() * 100:.2f} cm"],
                          ["빨간 블록 높이", f"{red_z * 100:.2f} cm"],
-                         ["API 호출", f"{self.calls}회 (AI 호출 0)"]]}
+                         ["API 호출", f"{self.calls}회"]]}
+        if self.ai:
+            line["rows"][-1] = ["API / AI 호출", f"{self.calls}회 / {self.ai.get('ai_calls', 0)}회"]
+            line["rows"].append(["마지막 AI 추론", f"{self.ai.get('latency_s', 0):.1f} s · 토큰 {self.ai.get('tokens', '-')}"])
         with open(f"{FRAMES}/metrics.jsonl", "a", encoding="utf-8") as f:
             print(json.dumps(line, ensure_ascii=False), file=f)
         self.frame += 1

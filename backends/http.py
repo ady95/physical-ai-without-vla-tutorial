@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from robots.interface import ActionResult, RobotState
 
-ACTIONS = ("get_state", "move_to", "grasp", "release", "home", "shutdown")
+ACTIONS = ("get_state", "move_to", "grasp", "release", "home", "annotate", "shutdown")
 
 
 class HttpBackend:
@@ -46,6 +46,10 @@ class HttpBackend:
 
     def home(self):
         return ActionResult.from_dict(self._post("home"))
+
+    def annotate(self, **info):
+        """로봇은 움직이지 않고 서버에 표시할 정보(AI 판단 등)만 보낸다. 영상 녹화용."""
+        return self._post("annotate", **info)
 
     def shutdown(self):
         return self._post("shutdown")
@@ -94,6 +98,10 @@ def serve(backend, host="127.0.0.1", port=8800, idle=None, on_command=None):
             on_command(action, kwargs)
         if action == "shutdown":
             done["result"], running = {"ok": True}, False
+        elif action == "annotate":  # hold_s가 있으면 그동안 로봇은 그대로 두고 시뮬레이션만 진행 (녹화용)
+            for _ in range(int(float(kwargs.get("hold_s") or 0) * 60)):
+                idle() if idle else None
+            done["result"] = {"ok": True}
         elif action == "get_state":
             done["result"] = asdict(backend.get_state())
         else:

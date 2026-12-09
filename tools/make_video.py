@@ -54,6 +54,25 @@ def fit(img, w, h):
     return canvas
 
 
+def fit_font(draw, text, max_w, size, min_size=20):
+    """칸 너비에 맞을 때까지 글자 크기를 줄인다."""
+    while size > min_size and draw.textlength(text, font=font(size)) > max_w:
+        size -= 2
+    return font(size)
+
+
+def wrap(draw, text, max_w, f, max_lines=3):
+    lines, cur = [], ""
+    for ch in text:
+        if draw.textlength(cur + ch, font=f) > max_w:
+            lines.append(cur)
+            cur = ch
+        else:
+            cur += ch
+    lines.append(cur)
+    return lines[:max_lines]
+
+
 def label(draw, xy, num, title):
     x, y = xy
     draw.rectangle([x, y, x + 300, y + 34], fill=(0, 0, 0))
@@ -72,9 +91,10 @@ def compose(ov, sc, m, lab, title, speed_note):
     x0, y0 = PW, 0
     label(d, (x0 + 12, y0 + 12), "02", "Agent Decision")
     head, cmd, note = m.get("decision") or PHASE_TEXT.get(m.get("phase", ""), (m.get("phase", ""), "", ""))
-    d.text((x0 + 40, y0 + 110), head, font=font(56), fill=ACCENT)
-    d.text((x0 + 40, y0 + 200), cmd, font=font(32), fill=FG)
-    d.text((x0 + 40, y0 + 250), note, font=font(26), fill=DIM)
+    d.text((x0 + 40, y0 + 110), head, font=fit_font(d, head, PW - 80, 56), fill=ACCENT)
+    d.text((x0 + 40, y0 + 200), cmd, font=fit_font(d, cmd, PW - 80, 32), fill=FG)
+    for i, line in enumerate(wrap(d, note, PW - 80, font(26))):
+        d.text((x0 + 40, y0 + 250 + i * 36), line, font=font(26), fill=DIM)
     d.text((x0 + 40, y0 + PH - 60), f"{lab} · {title}", font=font(24), fill=DIM)
 
     # 04 Metrics
@@ -88,8 +108,9 @@ def compose(ov, sc, m, lab, title, speed_note):
         ("AI 호출", "0 (02장은 고정 명령)"),
     ]
     for i, (k, v) in enumerate(rows):
-        d.text((x0 + 40, y0 + 90 + i * 70), k, font=font(28), fill=DIM)
-        d.text((x0 + 380, y0 + 84 + i * 70), v, font=font(36), fill=FG)
+        gap = 70 if len(rows) <= 5 else 62
+        d.text((x0 + 40, y0 + 80 + i * gap), k, font=font(28), fill=DIM)
+        d.text((x0 + 380, y0 + 74 + i * gap), v, font=fit_font(d, v, PW - 420, 36), fill=FG)
     if speed_note:
         d.text((x0 + PW - 170, y0 + PH - 50), speed_note, font=font(24), fill=DIM)
     d.line([(PW, 0), (PW, H)], fill=(60, 66, 76), width=2)

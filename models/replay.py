@@ -6,6 +6,8 @@
 - auto  : 기록이 있으면 재생, 없으면 호출 후 기록
 
 요청이 같은지는 모델 이름, 지시문, 질문, 이미지 내용, 출력 스키마의 해시로 판단한다.
+request.replay_key가 있으면 질문과 이미지 대신 그 키를 쓴다. 질문에 로봇 상태처럼 실행마다 조금씩 달라지는
+값이 들어가도 같은 단계의 기록을 재생할 수 있게 하기 위해서다 (책 02-5).
 """
 from __future__ import annotations
 
@@ -21,8 +23,11 @@ def request_key(model: str, request: ModelRequest) -> str:
     h = hashlib.sha256()
     h.update(model.encode())
     h.update(request.instructions.encode())
-    h.update(request.prompt.encode())
-    for img in request.images:
+    if request.replay_key is not None:
+        h.update(b"replay_key:" + request.replay_key.encode())
+    else:
+        h.update(request.prompt.encode())
+    for img in ([] if request.replay_key is not None else request.images):
         h.update(hashlib.sha256(Path(img.path).read_bytes()).digest())
         h.update(img.detail.encode())
     if request.output_schema is not None:

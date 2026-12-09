@@ -30,6 +30,7 @@ class ModelRequest(Generic[T]):
     prompt: str  # 이번 호출의 질문
     images: list[ImageInput] = field(default_factory=list)
     output_schema: type[T] | None = None  # Pydantic 모델 → JSON Schema 구조화 출력
+    replay_key: str | None = None  # Record & Replay 키를 직접 정할 때 (02-5: 프롬프트에 매번 다른 로봇 상태가 들어가는 경우)
 
 
 @dataclass
