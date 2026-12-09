@@ -88,3 +88,27 @@ def decode(obs: dict) -> Observation:
     i = obs["intrinsics"]
     return Observation(rgb, depth, i["fx"], i["fy"], i["cx"], i["cy"], np.asarray(obs["camera_position_m"]),
                        np.asarray(obs["camera_rotation"]), obs.get("sim_time_s", 0.0))
+
+
+def save_files(folder, stem: str, obs: dict, gt: dict | None = None) -> None:
+    """관찰 dict를 파일 세 개로: <stem>_rgb.png, <stem>_depth_mm.png, <stem>.json (카메라 파라미터·GT)."""
+    from pathlib import Path
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{stem}_rgb.png").write_bytes(base64.b64decode(obs["rgb_png_b64"]))
+    (folder / f"{stem}_depth_mm.png").write_bytes(base64.b64decode(obs["depth_mm_png_b64"]))
+    meta = {k: v for k, v in obs.items() if not k.endswith("_b64")}
+    import json
+    (folder / f"{stem}.json").write_text(json.dumps({"camera": meta, "gt": gt}, ensure_ascii=False), encoding="utf-8")
+
+
+def load_files(folder, stem: str) -> tuple[dict, dict | None]:
+    """save_files로 저장한 관찰을 observe 응답과 같은 dict로 되돌린다. (obs, gt)"""
+    import json
+    from pathlib import Path
+    folder = Path(folder)
+    saved = json.loads((folder / f"{stem}.json").read_text(encoding="utf-8"))
+    obs = dict(saved["camera"])
+    obs["rgb_png_b64"] = base64.b64encode((folder / f"{stem}_rgb.png").read_bytes()).decode()
+    obs["depth_mm_png_b64"] = base64.b64encode((folder / f"{stem}_depth_mm.png").read_bytes()).decode()
+    return obs, saved.get("gt")
