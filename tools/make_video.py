@@ -7,7 +7,9 @@
   03 Robot Camera     | 04 Metrics
 
 필요: pillow, ffmpeg(PATH 또는 imageio-ffmpeg)
-frames 폴더: overview_NNNN.png, scene_NNNN.png, metrics.jsonl (franka_workspace.py RECORD=1 출력)
+frames 폴더: overview_NNNN.png, scene_NNNN.png, metrics.jsonl (RECORD=1 출력)
+metrics.jsonl 한 줄에 "decision"(02 칸 세 줄)과 "rows"(04 칸 [이름, 값] 목록)가 있으면 그것을 쓰고,
+없으면 02-2용 기본 표시(PHASE_TEXT, 그리퍼 간격 등)를 쓴다.
 """
 import argparse
 import json
@@ -69,7 +71,7 @@ def compose(ov, sc, m, lab, title, speed_note):
     # 02 Agent Decision
     x0, y0 = PW, 0
     label(d, (x0 + 12, y0 + 12), "02", "Agent Decision")
-    head, cmd, note = PHASE_TEXT.get(m.get("phase", ""), (m.get("phase", ""), "", ""))
+    head, cmd, note = m.get("decision") or PHASE_TEXT.get(m.get("phase", ""), (m.get("phase", ""), "", ""))
     d.text((x0 + 40, y0 + 110), head, font=font(56), fill=ACCENT)
     d.text((x0 + 40, y0 + 200), cmd, font=font(32), fill=FG)
     d.text((x0 + 40, y0 + 250), note, font=font(26), fill=DIM)
@@ -78,7 +80,7 @@ def compose(ov, sc, m, lab, title, speed_note):
     # 04 Metrics
     x0, y0 = PW, PH
     label(d, (x0 + 12, y0 + 12), "04", "Metrics")
-    rows = [
+    rows = [("시뮬레이션 시간", f"{m['sim_time_s']:.2f} s")] + [tuple(r) for r in m["rows"]] if "rows" in m else [
         ("시뮬레이션 시간", f"{m['sim_time_s']:.2f} s"),
         ("프레임", f"{m['frame']:03d}"),
         ("그리퍼 간격", f"{m['gripper_width_m'] * 100:.2f} cm" if "gripper_width_m" in m else "-"),

@@ -1,0 +1,193 @@
+"""Isaac Sim 백엔드 (책 02-4). Isaac Sim 6.2 컨테이너의 파이썬 안에서만 동작한다.
+
+- 장면: 02-2와 같은 작업 공간 (Franka + 블록 3개 + 트레이)
+- 이동: cuMotion TrajectoryGenerator로 손을 목표까지 직선 경로로 옮기는 관절 궤적을 만들고,
+        물리 스텝마다 관절 목표로 넣어 따라가게 한다 (순간 이동이 아니라 관절 드라이브가 움직인다)
+- 좌표: API는 손가락 끝 중앙(TCP)을 받는다. cuMotion에는 손(panda_hand) 목표로 바꿔 넘긴다.
+"""
+import math
+import time
+
+import numpy as np
+
+import cumotion
+import isaacsim.core.experimental.utils.app as app_utils
+import isaacsim.core.experimental.utils.stage as stage_utils
+from isaacsim.core.experimental.objects import Cube, DomeLight, GroundPlane
+from isaacsim.core.experimental.prims import Articulation, GeomPrim, RigidPrim
+from isaacsim.core.rendering_manager import RenderingManager
+from isaacsim.core.simulation_manager import SimulationManager
+from isaacsim.robot_motion.cumotion import TrajectoryGenerator, load_cumotion_supported_robot
+from isaacsim.robot_motion.cumotion.impl.utils import isaac_sim_to_cumotion_pose
+from isaacsim.storage.native import get_assets_root_path
+
+from robots import franka
+from robots.interface import ActionResult, RobotState
+
+from .scene_spec import BLOCKS, CUBE_SIZE, TRAY
+
+ROBOT_PATH = "/World/franka"
+FRANKA_USD = "/Isaac/Robots/FrankaRobotics/FrankaPanda/franka.usd"
+DT = 1.0 / 60.0
+SETTLE_STEPS = 30  # 궤적이 끝난 뒤 0.5초 기다렸다가 위치를 잰다
+GRIPPER_STEPS = 60  # 그리퍼 열고 닫는 데 1초
+ARRIVE_TOL_M = 0.01  # 손가락 끝이 목표에서 1cm 안이면 도착
+
+
+def to_np(x):
+    return np.asarray(x.numpy() if hasattr(x, "numpy") else x)
+
+
+def quat_to_matrix(wxyz):
+    w, x, y, z = wxyz
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def down_quat(yaw_deg):
+    """그리퍼가 바닥을 향하고(x축 180도) z축으로 yaw만큼 돈 자세 (wxyz)."""
+    h = math.radians(yaw_deg) / 2
+    return np.array([0.0, math.cos(h), math.sin(h), 0.0])
+
+
+class IsaacSimBackend:
+    name = "isaac_sim"
+
+    def __init__(self, simulation_app, render=False, on_step=None):
+        self.app = simulation_app
+        self.render = render
+        self.on_step = on_step  # 스텝마다 부르는 함수 (영상 녹화)
+        self.steps = 0
+        self._build_scene()
+        self.cfg = load_cumotion_supported_robot("franka")
+        self.kin = self.cfg.kinematics
+        self.gen = TrajectoryGenerator(cumotion_robot=self.cfg, robot_joint_space=list(self.arm.dof_names))
+
+    # ------------------------------------------------------------ 장면
+    def _build_scene(self):
+        stage_utils.create_new_stage()
+        stage_utils.set_stage_units(meters_per_unit=1.0)
+        stage_utils.add_reference_to_stage(
+            usd_path=get_assets_root_path() + FRANKA_USD, path=ROBOT_PATH,
+            variants=[("Gripper", "AlternateFinger"), ("Mesh", "Performance")])
+        GroundPlane("/World/GroundPlane")
+        DomeLight("/World/DomeLight").set_intensities(1000)
+        for name, (pos, color) in BLOCKS.items():
+            path = f"/World/{name}"
+            Cube(paths=path, positions=pos, sizes=CUBE_SIZE, colors=color)
+            RigidPrim(paths=path)
+            GeomPrim(paths=path, apply_collision_apis=True)
+        tray = f"/World/{TRAY['name']}"
+        Cube(paths=tray, positions=TRAY["position"], sizes=1.0, scales=TRAY["size"], colors=TRAY["color"])
+        GeomPrim(paths=tray, apply_collision_apis=True)
+        self.blocks = {name: GeomPrim(paths=f"/World/{name}") for name in BLOCKS}
+
+        self.arm = Articulation(ROBOT_PATH)
+        self.arm.set_default_state(dof_positions=[franka.READY_JOINTS])
+        SimulationManager.set_physics_dt(DT)
+        app_utils.play()
+        self.app.update()
+        self.arm.reset_to_default_state()
+        self.arm.set_dof_position_targets([franka.READY_JOINTS])  # 관절 드라이브 목표도 준비 자세로
+        names = list(self.arm.link_names)
+        self.hand = GeomPrim(paths=self.arm.link_paths[0][names.index("panda_hand")])
+        self.step(60)  # 블록 안착
+
+    def step(self, n=1):
+        for _ in range(n):
+            SimulationManager.step()
+            if self.render:
+                RenderingManager.render()
+            self.app.update()
+            self.steps += 1
+            if self.on_step:
+                self.on_step(self)
+
+    # ------------------------------------------------------------ 상태
+    def joints(self):
+        return to_np(self.arm.get_dof_positions()).reshape(-1).astype(float)
+
+    def tcp_pose(self):
+        pos, quat = (to_np(v)[0] for v in self.hand.get_world_poses())
+        rot = quat_to_matrix(quat)
+        tcp = pos + rot[:, 2] * franka.TCP_OFFSET_M  # 손 z축 방향으로 손가락 끝까지
+        yaw = math.degrees(math.atan2(rot[1, 0], rot[0, 0]))
+        return tcp, yaw
+
+    def gripper_width(self):
+        q = self.joints()
+        return float(q[7] + q[8])
+
+    def get_state(self) -> RobotState:
+        tcp, yaw = self.tcp_pose()
+        width = self.gripper_width()
+        objects = {n: [round(float(v), 4) for v in to_np(p.get_world_poses()[0])[0]] for n, p in self.blocks.items()}
+        return RobotState(
+            tcp_position_m=[round(float(v), 4) for v in tcp], tcp_yaw_deg=round(yaw, 1),
+            gripper_width_m=round(width, 4),
+            holding=franka.GRASP_MIN_WIDTH_M < width < franka.GRIPPER_MAX_WIDTH_M - 0.005,
+            joint_positions_rad=[round(float(v), 4) for v in self.joints()],
+            objects=objects, sim_time_s=round(self.steps * DT, 3))
+
+    def _result(self, ok, action, message, **detail):
+        return ActionResult(ok=ok, action=action, message=message, state=self.get_state(), detail=detail)
+
+    # ------------------------------------------------------------ 행동
+    def _follow(self, traj):
+        t = 0.0
+        while t <= traj.duration:
+            s = traj.get_target_state(t)
+            self.arm.set_dof_position_targets(s.joints.positions, dof_indices=s.joints.position_indices)
+            self.step()
+            t += DT
+        self.step(SETTLE_STEPS)
+
+    def move_to(self, x, y, z, yaw_deg):
+        t0 = time.perf_counter()
+        target_tcp = np.array([x, y, z])
+        quat = down_quat(yaw_deg)
+        hand_target = target_tcp - quat_to_matrix(quat)[:, 2] * franka.TCP_OFFSET_M  # 손가락 끝 → 손 원점
+        q = self.joints()[:7]
+        spec = cumotion.create_composite_path_spec(q)
+        line = cumotion.create_task_space_path_spec(self.kin.pose(q, "panda_hand"))
+        line.add_linear_path(isaac_sim_to_cumotion_pose(position_world_to_target=hand_target,
+                                                        orientation_world_to_target=quat))
+        spec.add_task_space_path_spec(line, cumotion.CompositePathSpec.TransitionMode.FREE)
+        traj = self.gen.generate_trajectory_from_path_specification(spec, tool_frame_name="panda_hand")
+        plan_s = time.perf_counter() - t0
+        if traj is None:
+            return self._result(False, "move_to", "경로를 만들지 못했습니다. 팔이 닿지 않는 자세일 수 있습니다",
+                                plan_s=round(plan_s, 4))
+        self._follow(traj)
+        err = float(np.linalg.norm(self.tcp_pose()[0] - target_tcp))
+        ok = err < ARRIVE_TOL_M
+        msg = "도착" if ok else f"목표에서 {err * 100:.1f}cm 떨어진 곳에서 멈췄습니다 (충돌 또는 물체에 막힘)"
+        return self._result(ok, "move_to", msg, plan_s=round(plan_s, 4), trajectory_s=round(traj.duration, 3),
+                            position_error_m=round(err, 4))
+
+    def _set_fingers(self, each_m):
+        self.arm.set_dof_position_targets([[each_m, each_m]], dof_indices=[7, 8])  # 손가락 두 관절만
+        self.step(GRIPPER_STEPS)
+
+    def grasp(self):
+        self._set_fingers(0.0)
+        width = self.gripper_width()
+        if width < franka.GRASP_MIN_WIDTH_M:
+            return self._result(False, "grasp", "손가락 사이에 잡힌 물체가 없습니다", width_m=round(width, 4))
+        return self._result(True, "grasp", f"물체를 잡았습니다 (손가락 간격 {width * 100:.1f}cm)", width_m=round(width, 4))
+
+    def release(self):
+        self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)
+        return self._result(True, "release", "그리퍼를 열었습니다", width_m=round(self.gripper_width(), 4))
+
+    def home(self):
+        self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)
+        q = self.joints()[:7]
+        traj = self.gen.generate_trajectory_from_cspace_waypoints(np.stack([q, franka.READY_JOINTS[:7]]))
+        if traj is None:
+            return self._result(False, "home", "준비 자세로 가는 궤적을 만들지 못했습니다")
+        self._follow(traj)
+        return self._result(True, "home", "준비 자세", trajectory_s=round(traj.duration, 3))
