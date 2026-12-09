@@ -18,6 +18,7 @@ class RobotState:
     joint_positions_rad: list[float]
     objects: dict[str, list[float]] = field(default_factory=dict)  # 시뮬레이터가 아는 물체 중심 위치
     sim_time_s: float = 0.0
+    objects_yaw_deg: dict[str, float] = field(default_factory=dict)  # 물체의 z축 회전. 정육면체라 -45~45도로 접는다 (03-2)
 
 
 @dataclass

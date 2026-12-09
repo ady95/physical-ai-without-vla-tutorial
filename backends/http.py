@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from robots.interface import ActionResult, RobotState
 
-ACTIONS = ("get_state", "move_to", "grasp", "release", "home", "annotate", "shutdown")
+ACTIONS = ("get_state", "move_to", "grasp", "release", "home", "reset", "annotate", "shutdown")
 
 
 class HttpBackend:
@@ -46,6 +46,10 @@ class HttpBackend:
 
     def home(self):
         return ActionResult.from_dict(self._post("home"))
+
+    def reset(self, seed=0):
+        """장면을 seed 배치로 되돌린다 (03-2 실험 제어용)."""
+        return ActionResult.from_dict(self._post("reset", seed=seed))
 
     def annotate(self, **info):
         """로봇은 움직이지 않고 서버에 표시할 정보(AI 판단 등)만 보낸다. 영상 녹화용."""

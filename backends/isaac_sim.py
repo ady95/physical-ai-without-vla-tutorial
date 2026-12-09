@@ -24,7 +24,7 @@ from isaacsim.storage.native import get_assets_root_path
 from robots import franka
 from robots.interface import ActionResult, RobotState
 
-from .scene_spec import BLOCKS, CUBE_SIZE, TRAY
+from .scene_spec import BLOCKS, CUBE_SIZE, TRAY, fold_yaw, random_layout
 
 ROBOT_PATH = "/World/franka"
 FRANKA_USD = "/Isaac/Robots/FrankaRobotics/FrankaPanda/franka.usd"
@@ -84,6 +84,7 @@ class IsaacSimBackend:
         Cube(paths=tray, positions=TRAY["position"], sizes=1.0, scales=TRAY["size"], colors=TRAY["color"])
         GeomPrim(paths=tray, apply_collision_apis=True)
         self.blocks = {name: GeomPrim(paths=f"/World/{name}") for name in BLOCKS}
+        self.bodies = {name: RigidPrim(paths=f"/World/{name}") for name in BLOCKS}
 
         self.arm = Articulation(ROBOT_PATH)
         self.arm.set_default_state(dof_positions=[franka.READY_JOINTS])
@@ -124,13 +125,17 @@ class IsaacSimBackend:
     def get_state(self) -> RobotState:
         tcp, yaw = self.tcp_pose()
         width = self.gripper_width()
-        objects = {n: [round(float(v), 4) for v in to_np(p.get_world_poses()[0])[0]] for n, p in self.blocks.items()}
+        objects, yaws = {}, {}
+        for n, p in self.blocks.items():
+            pos, (w, x, y, z) = (to_np(v)[0] for v in p.get_world_poses())
+            objects[n] = [round(float(v), 4) for v in pos]
+            yaws[n] = round(fold_yaw(math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))), 1)
         return RobotState(
             tcp_position_m=[round(float(v), 4) for v in tcp], tcp_yaw_deg=round(yaw, 1),
             gripper_width_m=round(width, 4),
             holding=franka.GRASP_MIN_WIDTH_M < width < franka.GRIPPER_MAX_WIDTH_M - 0.005,
             joint_positions_rad=[round(float(v), 4) for v in self.joints()],
-            objects=objects, sim_time_s=round(self.steps * DT, 3))
+            objects=objects, sim_time_s=round(self.steps * DT, 3), objects_yaw_deg=yaws)
 
     def _result(self, ok, action, message, **detail):
         return ActionResult(ok=ok, action=action, message=message, state=self.get_state(), detail=detail)
@@ -144,6 +149,21 @@ class IsaacSimBackend:
             self.step()
             t += DT
         self.step(SETTLE_STEPS)
+
+    def _traj_end_q(self, traj):
+        s = traj.get_target_state(traj.duration)
+        q = self.joints()[:7].copy()
+        idx = to_np(s.joints.position_indices).reshape(-1).astype(int)
+        pos = to_np(s.joints.positions).reshape(-1)
+        for i, v in zip(idx, pos):
+            if i < 7:
+                q[i] = v
+        return q
+
+    def _plan_end_error(self, traj, hand_target):
+        """궤적의 마지막 관절 목표를 FK로 계산해, 계획 자체가 목표에 닿는지 잰다 (03-2 진단용)."""
+        q = self._traj_end_q(traj)
+        return float(np.linalg.norm(np.asarray(self.kin.pose(q, "panda_hand").translation) - hand_target))
 
     def move_to(self, x, y, z, yaw_deg):
         t0 = time.perf_counter()
@@ -161,12 +181,19 @@ class IsaacSimBackend:
         if traj is None:
             return self._result(False, "move_to", "경로를 만들지 못했습니다. 팔이 닿지 않는 자세일 수 있습니다",
                                 plan_s=round(plan_s, 4))
+        try:
+            plan_end_err = self._plan_end_error(traj, hand_target)
+        except Exception:  # 진단값이므로 실패해도 이동은 계속한다
+            plan_end_err = float("nan")
         self._follow(traj)
         err = float(np.linalg.norm(self.tcp_pose()[0] - target_tcp))
+        # 진단값 (03-2): 계획 끝점의 오차와, 도착 실패 시 관절별로 목표에 못 미친 양
+        track = None if err < ARRIVE_TOL_M else np.round(self._traj_end_q(traj) - self.joints()[:7], 3).tolist()
+        detail = {"plan_s": round(plan_s, 4), "trajectory_s": round(traj.duration, 3),
+                  "plan_end_error_m": round(plan_end_err, 4), "joint_track_error_rad": track}
         ok = err < ARRIVE_TOL_M
-        msg = "도착" if ok else f"목표에서 {err * 100:.1f}cm 떨어진 곳에서 멈췄습니다 (충돌 또는 물체에 막힘)"
-        return self._result(ok, "move_to", msg, plan_s=round(plan_s, 4), trajectory_s=round(traj.duration, 3),
-                            position_error_m=round(err, 4))
+        msg = "도착" if ok else f"목표에서 {err * 100:.1f}cm 떨어진 곳에서 멈췄습니다"
+        return self._result(ok, "move_to", msg, position_error_m=round(err, 4), **detail)
 
     def _set_fingers(self, each_m):
         self.arm.set_dof_position_targets([[each_m, each_m]], dof_indices=[7, 8])  # 손가락 두 관절만
@@ -182,6 +209,18 @@ class IsaacSimBackend:
     def release(self):
         self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)
         return self._result(True, "release", "그리퍼를 열었습니다", width_m=round(self.gripper_width(), 4))
+
+    def reset(self, seed=0):
+        """블록을 seed로 정한 무작위 배치에 놓고 팔을 준비 자세로 되돌린다 (03-2 실험 제어용, AI 도구 아님)."""
+        for name, (x, y, yaw) in random_layout(seed).items():
+            h = math.radians(yaw) / 2
+            self.bodies[name].set_world_poses(positions=[[x, y, CUBE_SIZE / 2]], orientations=[[math.cos(h), 0.0, 0.0, math.sin(h)]])
+            self.bodies[name].set_velocities(linear_velocities=[[0.0, 0.0, 0.0]], angular_velocities=[[0.0, 0.0, 0.0]])
+        self.arm.set_dof_positions([franka.READY_JOINTS])
+        self.arm.set_dof_velocities([[0.0] * 9])
+        self.arm.set_dof_position_targets([franka.READY_JOINTS])
+        self.step(30)
+        return self._result(True, "reset", f"seed={seed}")
 
     def home(self):
         self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)
