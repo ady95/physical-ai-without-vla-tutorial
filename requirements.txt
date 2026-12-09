@@ -1,0 +1,5 @@
+openai>=2
+pydantic>=2
+python-dotenv
+pillow
+numpy

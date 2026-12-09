@@ -1,0 +1,143 @@
+{
+  "robot": {
+    "name": "Franka Panda",
+    "dof_names": [
+      "panda_joint1",
+      "panda_joint2",
+      "panda_joint3",
+      "panda_joint4",
+      "panda_joint5",
+      "panda_joint6",
+      "panda_joint7",
+      "panda_finger_joint1",
+      "panda_finger_joint2"
+    ],
+    "joint_positions_rad": [
+      0.012,
+      -0.5672,
+      0.0,
+      -2.8114,
+      0.0,
+      3.0366,
+      0.741,
+      0.0397,
+      0.0397
+    ],
+    "joint_limits_lower": [
+      -2.8973,
+      -1.7628,
+      -2.8973,
+      -3.0718,
+      -2.8973,
+      -0.0175,
+      -2.8973,
+      0.0,
+      0.0
+    ],
+    "joint_limits_upper": [
+      2.8973,
+      1.7628,
+      2.8973,
+      -0.0698,
+      2.8973,
+      3.7525,
+      2.8973,
+      0.04,
+      0.04
+    ],
+    "hand_position_m": [
+      0.3894,
+      0.0047,
+      0.4564
+    ],
+    "hand_orientation_wxyz": [
+      0.0062,
+      0.9222,
+      0.026,
+      0.3859
+    ],
+    "gripper_width_m": 0.0794
+  },
+  "objects": {
+    "red_block": {
+      "position_m": [
+        0.45,
+        -0.3,
+        0.025
+      ],
+      "orientation_wxyz": [
+        1.0,
+        0.0003,
+        -0.0001,
+        0.0
+      ]
+    },
+    "green_block": {
+      "position_m": [
+        0.55,
+        -0.3,
+        0.025
+      ],
+      "orientation_wxyz": [
+        1.0,
+        0.0003,
+        0.0002,
+        -0.0
+      ]
+    },
+    "yellow_block": {
+      "position_m": [
+        0.45,
+        -0.45,
+        0.025
+      ],
+      "orientation_wxyz": [
+        1.0,
+        0.0003,
+        -0.0001,
+        0.0
+      ]
+    },
+    "blue_tray": {
+      "position_m": [
+        0.55,
+        0.2,
+        0.005
+      ],
+      "orientation_wxyz": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "camera": {
+    "path": "/World/scene_camera",
+    "position_m": [
+      1.4,
+      0.0,
+      0.9
+    ],
+    "orientation_wxyz": [
+      0.6348,
+      0.2632,
+      0.2783,
+      0.671
+    ],
+    "resolution_hw": [
+      480,
+      640
+    ],
+    "intrinsics": {
+      "fx": 549.75,
+      "fy": 549.75,
+      "cx": 320.0,
+      "cy": 240.0
+    },
+    "depth_range_m": [
+      0.887,
+      2.26
+    ]
+  }
+}
