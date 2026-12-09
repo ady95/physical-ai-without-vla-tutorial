@@ -8,6 +8,10 @@
 - camera_rgb.png       : 장면 카메라 RGB
 - camera_depth.png     : 장면 카메라 깊이(가까울수록 밝게)
 - scene_state.json     : 로봇·물체·카메라 상태 (04장 이후 AI 모델 입력의 출발점)
+
+영상 녹화 (실습 ID lab02-2): 환경변수 RECORD=1 이면 30fps로 프레임을 저장합니다.
+- frames/overview_NNNN.png, frames/scene_NNNN.png, frames/metrics.jsonl
+- 영상 합성: 호스트에서 python make_video.py out/frames lab02-2.mp4
 """
 import json
 import os
@@ -44,6 +48,9 @@ CAM_EYE = np.array([1.40, 0.0, 0.90])
 CAM_TARGET = np.array([0.50, -0.05, 0.0])
 CAM_RES = (480, 640)  # (높이, 너비)
 CAM_FOCAL_CM = 1.8  # 18mm 렌즈. 새 Camera API는 cm 단위로 받는다(내부에서 x10 → USD 속성 mm)
+RECORD = os.getenv("RECORD") == "1"
+OVERVIEW_EYE = np.array([1.15, 0.70, 0.80])  # 녹화용 전체 장면 카메라
+OVERVIEW_TARGET = np.array([0.42, -0.12, 0.22])
 
 
 def look_at_wxyz(eye, target, up=(0.0, 0.0, 1.0)):
@@ -65,12 +72,35 @@ def to_np(x):
     return np.asarray(x.numpy() if hasattr(x, "numpy") else x)
 
 
+rec = {"frame": 0, "physics_step": 0, "phase": "", "sensors": None, "probe": None}
+
+
+def record_frame():
+    """녹화 중이면 2스텝(30fps)마다 두 카메라 영상과 수치를 저장한다."""
+    rec["physics_step"] += 1
+    if not RECORD or rec["sensors"] is None or rec["physics_step"] % 2:
+        return
+    frames_dir = os.path.join(OUT_DIR, "frames")
+    for tag, sen in rec["sensors"].items():
+        data, _ = sen.get_data("rgb")
+        if data is None:
+            return
+        Image.fromarray(to_np(data)[..., :3].astype(np.uint8)).save(os.path.join(frames_dir, f"{tag}_{rec['frame']:04d}.png"))
+    line = {"frame": rec["frame"], "sim_time_s": round(rec["physics_step"] / 60.0, 3), "phase": rec["phase"]}
+    if rec["probe"]:
+        line.update(rec["probe"]())
+    with open(os.path.join(frames_dir, "metrics.jsonl"), "a", encoding="utf-8") as f:
+        print(json.dumps(line, ensure_ascii=False), file=f)
+    rec["frame"] += 1
+
+
 def step(n=1, render=True):
     for _ in range(n):
         SimulationManager.step()
         if render:
             RenderingManager.render()
         simulation_app.update()
+        record_frame()
 
 
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -106,6 +136,15 @@ cam.camera.set_clipping_ranges(0.01, 100.0)
 cam.camera.enforce_square_pixels(resolutions=[list(CAM_RES)])  # 픽셀을 정사각형으로 (fx = fy)
 sensor = CameraSensor(cam, resolution=CAM_RES, annotators=["rgb", "distance_to_image_plane"])
 
+if RECORD:
+    os.makedirs(os.path.join(OUT_DIR, "frames"), exist_ok=True)
+    ov_quat, _ = look_at_wxyz(OVERVIEW_EYE, OVERVIEW_TARGET)
+    ov = RtxCamera("/World/overview_camera", tick_rate=30.0, translations=OVERVIEW_EYE, orientations=ov_quat)
+    ov.camera.set_focal_lengths(1.8)
+    ov.camera.enforce_square_pixels(resolutions=[[720, 1280]])
+    rec["sensors"] = {"overview": CameraSensor(ov, resolution=(720, 1280), annotators=["rgb"]),
+                      "scene": CameraSensor(cam, resolution=CAM_RES, annotators=["rgb"])}
+
 ViewportManager.set_camera_view("/OmniverseKit_Persp", eye=[1.5, 0.9, 1.1], target=[0.45, -0.05, 0.15])
 simulation_app.update()
 
@@ -115,6 +154,7 @@ SimulationManager.set_physics_dt(1.0 / 60.0)
 app_utils.play()
 simulation_app.update()
 arm.reset_to_default_state()
+rec["phase"] = "settle"
 step(60)  # 1초: 블록이 바닥에 안착
 timing["scene_setup_s"] = round(time.perf_counter() - t, 2)
 
@@ -127,15 +167,21 @@ def gripper_width():
     return float(q[finger_idx].sum())  # 두 손가락 간격 [m]
 
 
+rec["probe"] = lambda: {"gripper_width_m": round(gripper_width(), 4),
+                        "red_block_z_m": round(float(to_np(GeomPrim(paths="/World/red_block").get_world_poses()[0])[0][2]), 4)}
 gripper_log = {"start": round(gripper_width(), 4)}
 target = list(READY_JOINTS)
 target[7] = target[8] = 0.0
 arm.set_dof_position_targets([target])
+rec["phase"] = "close"
 step(60)
 gripper_log["after_close_1s"] = round(gripper_width(), 4)
 arm.set_dof_position_targets([READY_JOINTS])
+rec["phase"] = "open"
 step(60)
 gripper_log["after_open_1s"] = round(gripper_width(), 4)
+rec["phase"] = "hold"
+step(30 if RECORD else 0)
 
 # 3) 상태 읽기 ------------------------------------------------------------
 link_names = list(arm.link_names)
@@ -216,8 +262,9 @@ state = {
 with open(os.path.join(OUT_DIR, "scene_state.json"), "w", encoding="utf-8") as f:
     json.dump(state, f, ensure_ascii=False, indent=2)
 
-for fn in os.listdir(OUT_DIR):
-    os.chmod(os.path.join(OUT_DIR, fn), 0o644)
+for dirpath, _, files in os.walk(OUT_DIR):
+    for fn in files:
+        os.chmod(os.path.join(dirpath, fn), 0o644)
 
 print("RESULT_JSON " + json.dumps({"timing": timing, "gripper": gripper_log, "camera_check": camera_check,
                                    "hand_position_m": state["robot"]["hand_position_m"]}, ensure_ascii=False))
