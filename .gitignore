@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+*.egg-info/
+.ipynb_checkpoints/
+runs/
+outputs/
+logs/
+*.usd.bak
+.DS_Store
+Thumbs.db
