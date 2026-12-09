@@ -1,6 +1,6 @@
 # physical-ai-without-vla-tutorial
 
-위키독스 책 「VLA 없이 구현하는 Physical AI 따라하기 — VLM과 AI 에이전트로 구현하는 추론 기반 로봇 제어」의 예제 코드 저장소입니다.
+위키독스 책 「Agentic Physical AI 따라하기 (VLA 대신 Robot Agent Harness로 구현하는 추론 기반 로봇 제어)」의 예제 코드 저장소입니다.
 
 - 책: https://wikidocs.net/book/22532
 

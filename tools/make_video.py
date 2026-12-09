@@ -133,7 +133,7 @@ def main():
     ap.add_argument("out_mp4")
     ap.add_argument("--lab", required=True)
     ap.add_argument("--title", required=True)
-    ap.add_argument("--subtitle", default="VLA 없이 구현하는 Physical AI 따라하기")
+    ap.add_argument("--subtitle", default="Agentic Physical AI 따라하기")
     ap.add_argument("--slow", type=int, default=1, help="느리게 재생할 배수 (2 = 0.5배속)")
     ap.add_argument("--fps", type=int, default=30)
     args = ap.parse_args()
