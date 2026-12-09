@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from robots.interface import ActionResult, RobotState
 
-ACTIONS = ("get_state", "move_to", "grasp", "release", "home", "reset", "annotate", "shutdown")
+ACTIONS = ("get_state", "move_to", "move_joints", "grasp", "release", "home", "reset", "observe", "annotate", "shutdown")
 
 
 class HttpBackend:
@@ -37,6 +37,13 @@ class HttpBackend:
 
     def move_to(self, x, y, z, yaw_deg):
         return ActionResult.from_dict(self._post("move_to", x=x, y=y, z=z, yaw_deg=yaw_deg))
+
+    def move_joints(self, q):
+        return ActionResult.from_dict(self._post("move_joints", q=list(q)))
+
+    def observe(self):
+        """카메라 관찰 dict (harness.observation.decode로 푼다)."""
+        return self._post("observe")
 
     def grasp(self):
         return ActionResult.from_dict(self._post("grasp"))
@@ -108,6 +115,11 @@ def serve(backend, host="127.0.0.1", port=8800, idle=None, on_command=None):
             done["result"] = {"ok": True}
         elif action == "get_state":
             done["result"] = asdict(backend.get_state())
+        elif action == "observe":
+            try:
+                done["result"] = backend.observe()
+            except Exception as e:  # noqa: BLE001
+                done["result"] = {"ok": False, "message": f"관찰 실패: {e!r}"}
         else:
             try:
                 done["result"] = getattr(backend, action)(**kwargs).to_dict()

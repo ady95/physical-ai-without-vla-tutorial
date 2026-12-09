@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 import time
 from pathlib import Path
@@ -20,15 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 
-from backends.scene_spec import CUBE_SIZE, TRAY  # noqa: E402
+from backends.scene_spec import CUBE_SIZE  # noqa: E402
+from harness.task_evaluator import ORDER, SLOTS, TRAY_TOP, evaluate_episode  # noqa: E402
 from robots import RobotAPI, franka  # noqa: E402
 from robots.kinematics import down_pose, ik  # noqa: E402
 
-ORDER = ["red_block", "green_block", "yellow_block"]
-SLOTS = {"red_block": (0.51, 0.16), "green_block": (0.59, 0.16), "yellow_block": (0.55, 0.24)}  # 트레이 칸 (x, y)
 SAFE_Z = 0.15  # 이동할 때의 높이
 GRASP_Z = CUBE_SIZE / 2  # 손가락 끝을 블록 중심 높이에
-TRAY_TOP = TRAY["position"][2] + TRAY["size"][2] / 2
 PLACE_Z = TRAY_TOP + CUBE_SIZE / 2 + 0.005  # 트레이 위 5mm에서 놓는다
 MAX_GRASP_TRIES = 2
 MIN_Q2_RAD = 0.10  # 관절 2가 0 근처면 관절 1·3이 한 축에 놓여 팔이 목표에서 미끄러진다 (03-2 실측)
@@ -90,16 +87,6 @@ def pick_and_place(robot, name, log):
     return None
 
 
-def evaluate(state, name):
-    x, y, z = state["objects"][name]
-    sx, sy = SLOTS[name]
-    tx, ty, _ = TRAY["position"]
-    half = TRAY["size"][0] / 2 - CUBE_SIZE / 2  # 블록 전체가 트레이 위에 있어야 한다
-    on_tray = abs(x - tx) <= half and abs(y - ty) <= half and 0.025 < z < 0.05
-    return {"on_tray": on_tray, "slot_error_m": round(math.dist((x, y), (sx, sy)), 4),
-            "yaw_after_deg": state["objects_yaw_deg"][name], "z_m": z}
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backend", choices=["fake", "http"], default="fake")
@@ -136,9 +123,10 @@ def main():
                 failures[name] = err
         robot.home()
         end = robot.get_state()
-        evals = {n: evaluate(end, n) for n in ORDER}
+        result = evaluate_episode(end)  # Task Evaluator: 끝난 뒤의 블록 위치로만 판정
+        evals = result["eval"]
         rec = {"episode": ep, "seed": seed, "layout": layout, "failures": failures, "notes": notes,
-               "eval": evals, "placed": sum(e["on_tray"] for e in evals.values()),
+               **result,
                "api_calls": robot.n - n0, "wall_s": round(time.perf_counter() - t0, 2),
                "sim_s": round(end["sim_time_s"] - start_state["sim_time_s"], 2)}
         with out.open("a", encoding="utf-8") as f:

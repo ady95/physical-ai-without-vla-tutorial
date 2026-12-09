@@ -11,7 +11,7 @@ from dataclasses import asdict
 
 from .action_log import ActionLog
 from .interface import ActionResult, RobotBackend
-from .validate import check_move
+from .validate import check_joints, check_move
 
 
 class RobotAPI:
@@ -27,6 +27,19 @@ class RobotAPI:
         args = {"x": x, "y": y, "z": z, "yaw_deg": yaw_deg}
         return self._run("move_to", args, check_move(x, y, z, yaw_deg),
                          lambda: self.backend.move_to(float(x), float(y), float(z), float(yaw_deg)))
+
+    def move_joints(self, q: list) -> dict:
+        """팔 관절 7개를 각도 q [rad]로 옮긴다 (04-2). 관절 공간에서 움직이므로 손가락 끝 경로는 직선이 아니다."""
+        q = list(q) if isinstance(q, (list, tuple)) else q
+        return self._run("move_joints", {"q": q}, check_joints(q), lambda: self.backend.move_joints([float(v) for v in q]))
+
+    def observe(self) -> dict:
+        """카메라 RGB-D 관찰 (04-3). 백엔드가 카메라를 지원할 때만. 영상 자체는 로그에 남기지 않는다."""
+        t = time.perf_counter()
+        obs = self.backend.observe()
+        self.log.write({"backend": self.backend.name, "action": "observe", "ok": True,
+                        "elapsed_s": round(time.perf_counter() - t, 3)})
+        return obs
 
     def grasp(self) -> dict:
         """그리퍼를 닫는다. 손가락 사이에 물체가 없으면 ok=False."""

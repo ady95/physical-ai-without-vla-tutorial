@@ -66,7 +66,7 @@ class Recorder:
             if self.active:
                 self.command = (kwargs.get("instruction", ""), kwargs.get("call_text", ""), kwargs.get("understanding", ""))
             return
-        if action in ("get_state", "shutdown", "reset"):
+        if action in ("get_state", "shutdown", "reset", "observe"):
             self.active = False
             return
         self.calls += 1

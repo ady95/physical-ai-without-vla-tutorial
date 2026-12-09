@@ -17,10 +17,13 @@ from isaacsim.core.experimental.objects import Cube, DomeLight, GroundPlane
 from isaacsim.core.experimental.prims import Articulation, GeomPrim, RigidPrim
 from isaacsim.core.rendering_manager import RenderingManager
 from isaacsim.core.simulation_manager import SimulationManager
+from isaacsim.sensors.experimental.rtx import CameraSensor, RtxCamera
 from isaacsim.robot_motion.cumotion import TrajectoryGenerator, load_cumotion_supported_robot
 from isaacsim.robot_motion.cumotion.impl.utils import isaac_sim_to_cumotion_pose
 from isaacsim.storage.native import get_assets_root_path
 
+from harness.observation import encode as encode_observation
+from harness.observation import look_at
 from robots import franka
 from robots.interface import ActionResult, RobotState
 
@@ -32,6 +35,9 @@ DT = 1.0 / 60.0
 SETTLE_STEPS = 30  # 궤적이 끝난 뒤 0.5초 기다렸다가 위치를 잰다
 GRIPPER_STEPS = 60  # 그리퍼 열고 닫는 데 1초
 ARRIVE_TOL_M = 0.01  # 손가락 끝이 목표에서 1cm 안이면 도착
+JOINT_TOL_RAD = 0.02  # move_joints: 관절이 목표에서 이 안이면 도착
+OBS_CAM = {"eye": [1.40, 0.0, 0.90], "target": [0.50, -0.05, 0.0], "res": (480, 640), "focal_cm": 1.8}  # 02-2 장면 카메라
+OBS_RENDER_STEPS = 10  # 관찰 직전에 렌더링하며 진행할 스텝 수
 
 
 def to_np(x):
@@ -61,6 +67,7 @@ class IsaacSimBackend:
         self.render = render
         self.on_step = on_step  # 스텝마다 부르는 함수 (영상 녹화)
         self.steps = 0
+        self._obs = None  # 관찰 카메라 (처음 observe할 때 만든다)
         self._build_scene()
         self.cfg = load_cumotion_supported_robot("franka")
         self.kin = self.cfg.kinematics
@@ -221,6 +228,45 @@ class IsaacSimBackend:
         self.arm.set_dof_position_targets([franka.READY_JOINTS])
         self.step(30)
         return self._result(True, "reset", f"seed={seed}")
+
+    def move_joints(self, q):
+        """팔 관절 7개를 q [rad]로 (04-2). 관절 공간 궤적이므로 손가락 끝은 직선으로 움직이지 않는다."""
+        t0 = time.perf_counter()
+        traj = self.gen.generate_trajectory_from_cspace_waypoints(np.stack([self.joints()[:7], np.asarray(q, float)]))
+        plan_s = time.perf_counter() - t0
+        if traj is None:
+            return self._result(False, "move_joints", "관절 궤적을 만들지 못했습니다", plan_s=round(plan_s, 4))
+        self._follow(traj)
+        err = float(np.max(np.abs(self.joints()[:7] - np.asarray(q))))
+        tcp = [round(float(v), 4) for v in self.tcp_pose()[0]]
+        ok = err < JOINT_TOL_RAD
+        msg = "도착" if ok else f"관절이 목표에서 최대 {err:.3f} rad 떨어진 곳에서 멈췄습니다"
+        return self._result(ok, "move_joints", msg, joint_error_rad=round(err, 4), tcp_position_m=tcp,
+                            plan_s=round(plan_s, 4), trajectory_s=round(traj.duration, 3))
+
+    def observe(self):
+        """고정 카메라의 RGB와 깊이, 카메라 내부·외부 파라미터 (04-3)."""
+        if self._obs is None:
+            quat, rot = look_at(OBS_CAM["eye"], OBS_CAM["target"])
+            cam = RtxCamera("/World/obs_camera", tick_rate=30.0, translations=np.array(OBS_CAM["eye"]), orientations=quat)
+            cam.camera.set_focal_lengths(OBS_CAM["focal_cm"])
+            cam.camera.set_clipping_ranges(0.01, 100.0)
+            cam.camera.enforce_square_pixels(resolutions=[list(OBS_CAM["res"])])
+            sensor = CameraSensor(cam, resolution=OBS_CAM["res"], annotators=["rgb", "distance_to_image_plane"])
+            h, w = OBS_CAM["res"]
+            focal = float(to_np(cam.camera.get_focal_lengths()).reshape(-1)[0])
+            h_ap = float(to_np(cam.camera.get_apertures()[0]).reshape(-1)[0])
+            fx = focal / h_ap * w
+            self._obs = {"sensor": sensor, "rot": rot, "intr": {"fx": fx, "fy": fx, "cx": w / 2.0, "cy": h / 2.0}}
+        for _ in range(OBS_RENDER_STEPS):  # 렌더링을 켜지 않은 서버에서도 관찰할 때만 그린다
+            SimulationManager.step()
+            RenderingManager.render()
+            self.app.update()
+            self.steps += 1
+        rgb, _ = self._obs["sensor"].get_data("rgb")
+        depth, _ = self._obs["sensor"].get_data("distance_to_image_plane")
+        return encode_observation(to_np(rgb)[..., :3].astype(np.uint8), to_np(depth).astype(np.float32).squeeze(),
+                                  self._obs["intr"], OBS_CAM["eye"], self._obs["rot"], round(self.steps * DT, 3))
 
     def home(self):
         self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)
