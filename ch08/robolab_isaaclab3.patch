@@ -1,0 +1,66 @@
+diff --git a/policies/ai_native/agentic/droid_joint_target.py b/policies/ai_native/agentic/droid_joint_target.py
+index 2461fa5..fb956fb 100644
+--- a/policies/ai_native/agentic/droid_joint_target.py
++++ b/policies/ai_native/agentic/droid_joint_target.py
+@@ -15,6 +15,7 @@ import math
+ from dataclasses import dataclass
+ from typing import Any, Mapping
+ 
++from robolab.core.utils.isaaclab_compat import as_torch, quat_isaaclab_to_wxyz  # Isaac Lab 3: Warp 배열, xyzw 쿼터니언 (책 08-3 패치)
+ import numpy as np
+ from scipy.spatial.transform import Rotation
+ 
+@@ -172,10 +173,10 @@ class DroidJointTargetAdapter:
+             )
+ 
+         root_position = _array(robot.data.root_pos_w[env_id], shape=(3,), name="robot root position")
+-        root_quaternion = _unit_quaternion(robot.data.root_quat_w[env_id], "robot root quaternion")
++        root_quaternion = _unit_quaternion(quat_isaaclab_to_wxyz(as_torch(robot.data.root_quat_w)[env_id]), "robot root quaternion")
+         body_position = _array(robot.data.body_pos_w[env_id, body_id], shape=(3,), name="EEF body position")
+         body_quaternion = _unit_quaternion(
+-            robot.data.body_quat_w[env_id, body_id], "EEF body quaternion"
++            quat_isaaclab_to_wxyz(as_torch(robot.data.body_quat_w)[env_id, body_id]), "EEF body quaternion"
+         )
+         root_inverse = _rotation(root_quaternion).inv()
+         current_position = root_inverse.apply(body_position - root_position)
+@@ -186,7 +187,7 @@ class DroidJointTargetAdapter:
+         jacobian_body = body_id - 1 if fixed_base else body_id
+         if jacobian_body < 0:
+             raise DroidEEFControlError("cannot control an omitted fixed root body")
+-        all_jacobians = np.asarray(robot.root_physx_view.get_jacobians()[env_id].detach().cpu(), dtype=np.float64)
++        all_jacobians = np.asarray(as_torch(robot.root_physx_view.get_jacobians())[env_id].detach().cpu(), dtype=np.float64)
+         if all_jacobians.ndim != 3 or jacobian_body >= all_jacobians.shape[0]:
+             raise DroidEEFControlError("unexpected PhysX Jacobian shape")
+         columns = joint_ids if fixed_base else [index + 6 for index in joint_ids]
+diff --git a/policies/ai_native/common/camera_geometry.py b/policies/ai_native/common/camera_geometry.py
+index 134fc9e..0070656 100644
+--- a/policies/ai_native/common/camera_geometry.py
++++ b/policies/ai_native/common/camera_geometry.py
+@@ -17,11 +17,17 @@ DROID_CAMERA_CALIBRATION = {
+ }
+ 
+ 
++def _quat_close(actual, expected) -> bool:
++    # [lab08 patch] Isaac Lab 3.0 (Isaac Sim 6) stores quaternions as (x, y, z, w); Isaac Lab 2.x as (w, x, y, z)
++    a, e = np.asarray(actual, float), np.asarray(expected, float)
++    return np.allclose(a, e, atol=1e-8, rtol=0) or np.allclose(a, np.r_[e[1:], e[:1]], atol=1e-8, rtol=0)
++
++
+ def validate_droid_camera_calibration(env_config: Mapping[str, Any]) -> None:
+     """Reject a mismatched nominal configuration instead of supplying false extrinsics."""
+     scene = env_config["scene"]
+     robot = scene["robot"]["init_state"]
+-    if not np.allclose(robot["pos"], [0, 0, 0]) or not np.allclose(robot["rot"], [1, 0, 0, 0]):
++    if not np.allclose(robot["pos"], [0, 0, 0]) or not _quat_close(robot["rot"], [1, 0, 0, 0]):
+         raise ValueError("camera prompt requires the calibrated identity DROID robot-root pose")
+     for name, expected in DROID_CAMERA_CALIBRATION.items():
+         camera = scene[name]
+@@ -29,7 +35,7 @@ def validate_droid_camera_calibration(env_config: Mapping[str, Any]) -> None:
+         valid = (
+             offset["convention"] == "opengl"
+             and np.allclose(offset["pos"], expected["pos"], atol=1e-8, rtol=0)
+-            and np.allclose(offset["rot"], expected["rot"], atol=1e-8, rtol=0)
++            and _quat_close(offset["rot"], expected["rot"])
+             and np.isclose(spawn["focal_length"], expected["focal_length"])
+             and np.isclose(spawn["horizontal_aperture"], 5.376)
+             and np.isclose(spawn["vertical_aperture"], 3.024)

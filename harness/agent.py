@@ -63,6 +63,11 @@ def compact_state(s: dict, fixed: dict | None = None) -> dict:
     """도구 결과로 돌려줄 상태 (관절 각도 등 모델에게 필요 없는 값은 뺀다). fixed는 움직이지 않는 물체(트레이)."""
     objects = {n: {"position_m": [round(v, 4) for v in p], "yaw_deg": s["objects_yaw_deg"].get(n)}
                for n, p in s["objects"].items()}
+    for n, box in (s.get("objects_bbox_m") or {}).items():  # 08장: 모양이 제각각인 물체는 경계 상자도 준다
+        if n in objects:
+            objects[n]["bbox_min_m"], objects[n]["bbox_max_m"] = box["min_m"], box["max_m"]
+            if box.get("grasp_hint"):
+                objects[n]["grasp_hint"] = box["grasp_hint"]
     objects.update(fixed or {})
     return {"tcp_position_m": s["tcp_position_m"], "tcp_yaw_deg": s["tcp_yaw_deg"],
             "gripper_width_m": s["gripper_width_m"], "holding": s["holding"],
