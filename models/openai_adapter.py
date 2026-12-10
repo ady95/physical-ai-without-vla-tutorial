@@ -26,9 +26,10 @@ def image_to_data_url(path) -> str:
 
 
 class OpenAIAdapter:
-    def __init__(self, model: str | None = None, client: OpenAI | None = None):
+    def __init__(self, model: str | None = None, client: OpenAI | None = None, reasoning_effort: str | None = None):
         self.model = model or os.getenv("OPENAI_MODEL", DEFAULT_MODEL)
         self.client = client or OpenAI()
+        self.reasoning_effort = reasoning_effort  # 09-4: "low" | "medium" | "high". None이면 API 기본값
 
     def build_input(self, request: ModelRequest) -> list[dict]:
         content = [{"type": "input_text", "text": request.prompt}]
@@ -47,6 +48,8 @@ class OpenAIAdapter:
 
     def generate(self, request: ModelRequest[T]) -> ModelResponse[T]:
         kwargs = {"model": self.model, "instructions": request.instructions, "input": self.build_input(request)}
+        if self.reasoning_effort:
+            kwargs["reasoning"] = {"effort": self.reasoning_effort}
         if request.tools:
             kwargs["tools"] = [{"type": "function", "name": t.name, "description": t.description,
                                 "parameters": strict_schema(t.parameters), "strict": True} for t in request.tools]
@@ -77,6 +80,7 @@ class OpenAIAdapter:
             input_tokens=getattr(usage, "input_tokens", None),
             output_tokens=getattr(usage, "output_tokens", None),
             tool_calls=calls,
+            cached_input_tokens=getattr(getattr(usage, "input_tokens_details", None), "cached_tokens", None),
         )
 
 

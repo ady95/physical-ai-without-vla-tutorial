@@ -72,9 +72,12 @@ def check_code(code: str, entry: str = ENTRY, objects: dict | None = None) -> li
 
 
 def run_code(code: str, backend: str = "fake", seed: int = 0, url: str = "http://127.0.0.1:8800",
-             timeout_s: float = 300.0, log_path: str | None = None) -> dict:
-    """새 프로세스에서 한 에피소드를 실행하고 채점 결과를 돌려준다."""
-    job = {"code": code, "backend": backend, "seed": seed, "url": url, "log_path": log_path}
+             timeout_s: float = 300.0, log_path: str | None = None, scenario: str = "normal",
+             obj: str = "red_block") -> dict:
+    """새 프로세스에서 한 에피소드를 실행하고 채점 결과를 돌려준다.
+    scenario: 06장의 교란(moved·drop·obstacle)을 생성 코드 실행 중에도 똑같이 넣는다 (09-2)."""
+    job = {"code": code, "backend": backend, "seed": seed, "url": url, "log_path": log_path,
+           "scenario": scenario, "obj": obj}
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
     t0 = time.perf_counter()
     try:
@@ -96,10 +99,10 @@ def run_code(code: str, backend: str = "fake", seed: int = 0, url: str = "http:/
 class SafeRobot:
     """생성 코드에 넘기는 robot. Robot API 다섯 메서드만 있고, 실패한 호출을 기록한다."""
 
-    __slots__ = ("_api", "_calls", "_failures")
+    __slots__ = ("_api", "_calls", "_failures", "_after")
 
-    def __init__(self, api):
-        self._api, self._calls, self._failures = api, 0, []
+    def __init__(self, api, after=None):
+        self._api, self._calls, self._failures, self._after = api, 0, [], after
 
     def _call(self, name, *args, **kwargs):
         self._calls += 1
@@ -111,6 +114,8 @@ class SafeRobot:
             self._failures.append({"action": name, "args": r.get("args"), "message": r.get("message"),
                                    "detail": r.get("detail"), "tcp": st.get("tcp_position_m"),
                                    "joints": [round(v, 3) for v in (st.get("joint_positions_rad") or [])[:7]]})
+        if self._after is not None and name != "get_state":
+            self._after(name, r)
         return r
 
     def get_state(self):
@@ -150,7 +155,11 @@ def _child() -> None:
         backend = HttpBackend(job["url"], timeout_s=120)
     backend.reset(seed=job["seed"])
     api = RobotAPI(backend, log_path=job.get("log_path"))
-    robot = SafeRobot(api)
+    dist = None
+    if job.get("scenario", "normal") != "normal":
+        from ch06.agentic_policy import Disturber
+        dist = Disturber(backend, job["scenario"], job.get("obj", "red_block"))
+    robot = SafeRobot(api, after=dist)
     start = api.get_state()
     printed = []
     safe = {n: getattr(builtins, n) for n in SAFE_BUILTINS}
@@ -169,8 +178,9 @@ def _child() -> None:
     res = {"ok": error is None, "error": error, "seed": job["seed"], "api_calls": robot._calls,
            "failures": robot._failures[:10], "printed": printed[-20:],
            "sim_s": round(end["sim_time_s"] - start["sim_time_s"], 2), **evaluate_episode(end),
+           "disturbance": dist.event if dist else None,
            "start": {"objects": start["objects"], "yaws": start.get("objects_yaw_deg", {})},
-           "end": {"objects": end["objects"], "yaws": end.get("objects_yaw_deg", {})}}
+           "end": {"objects": end["objects"], "yaws": end.get("objects_yaw_deg", {}), "holding": end["holding"]}}
     print("@@RESULT " + json.dumps(res, ensure_ascii=False))
 
 

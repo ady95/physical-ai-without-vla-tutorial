@@ -66,7 +66,7 @@ class ReplayAdapter:
             calls = [ToolCall(**c) for c in rec.get("tool_calls", [])]
             return ModelResponse(text=rec["text"], parsed=parsed, model=rec["model"], latency_s=rec["latency_s"],
                                  input_tokens=rec["input_tokens"], output_tokens=rec["output_tokens"], replayed=True,
-                                 tool_calls=calls)
+                                 tool_calls=calls, cached_input_tokens=rec.get("cached_input_tokens"))
         if self.mode == "replay":
             raise KeyError(f"기록된 응답이 없습니다 (key={key}). record 모드로 먼저 실행하세요.")
 
@@ -81,6 +81,8 @@ class ReplayAdapter:
             "input_tokens": resp.input_tokens,
             "output_tokens": resp.output_tokens,
         }
+        if resp.cached_input_tokens is not None:  # 09-4
+            rec["cached_input_tokens"] = resp.cached_input_tokens
         if resp.tool_calls:  # 06-1: 도구 호출도 함께 기록해야 재생할 수 있다
             rec["tool_calls"] = [{"id": c.id, "name": c.name, "arguments": c.arguments} for c in resp.tool_calls]
         self.log_path.parent.mkdir(parents=True, exist_ok=True)

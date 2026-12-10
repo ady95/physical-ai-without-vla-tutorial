@@ -100,11 +100,11 @@ def make_backend(kind, url):
     return HttpBackend(url, timeout_s=180)
 
 
-def run_direct(robot, backend, model, scenario, seed, instructions):
+def run_direct(robot, backend, model, scenario, seed, instructions, key=None, task=TASK):
     dist = Disturber(backend, scenario)
     st = robot.get_state()
-    res = model.generate(ModelRequest(instructions=instructions, prompt=f"Task: {TASK}\nState:\n{state_text(st)}",
-                                      output_schema=ChunkOut, replay_key=f"lab06/direct/{scenario}/seed{seed}"))
+    res = model.generate(ModelRequest(instructions=instructions, prompt=f"Task: {task}\nState:\n{state_text(st)}",
+                                      output_schema=ChunkOut, replay_key=key or f"lab06/direct/{scenario}/seed{seed}"))
     history = []
     for a in res.parsed.actions:
         if a.kind == "done":
@@ -113,7 +113,7 @@ def run_direct(robot, backend, model, scenario, seed, instructions):
         dist(a.kind, r)
         history.append(f"{call_text(a)} -> ok={r.get('ok')} {r.get('message', '')}")
     return {"model_calls": 1, "input_tokens": res.input_tokens, "output_tokens": res.output_tokens,
-            "model_latency_s": res.latency_s, "actions": len(history), "history": history,
+            "cached_input_tokens": res.cached_input_tokens or 0, "model_latency_s": res.latency_s, "actions": len(history), "history": history,
             "guard_rejections": 0, "claimed_success": None, "finished": True, "stop_reason": "chunk_done",
             "disturbance": dist.event}
 
@@ -131,6 +131,7 @@ def run_agentic(robot, backend, model, scenario, seed, instructions, max_calls, 
     steps = [asdict(s) for s in r.steps]
     sim_inf = [s["sim_during_inference_s"] for s in steps if s["sim_during_inference_s"] is not None]
     return {"model_calls": r.model_calls, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
+            "cached_input_tokens": r.cached_input_tokens,
             "model_latency_s": r.model_latency_s, "actions": sum(s["tool"] in ("move_to", "grasp", "release") and not s["rejected"]
                                                                   for s in steps),
             "steps": steps, "guard_rejections": r.guard_rejections, "claimed_success": r.claimed_success,

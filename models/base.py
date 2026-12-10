@@ -70,6 +70,7 @@ class ModelResponse(Generic[T]):
     replayed: bool = False  # Record & Replay로 재생된 응답이면 True
     raw: dict[str, Any] = field(default_factory=dict)
     tool_calls: list[ToolCall] = field(default_factory=list)  # 06-1: 모델이 요청한 도구 호출 (없으면 빈 목록)
+    cached_input_tokens: int | None = None  # 09-4: 입력 토큰 중 프롬프트 캐시에서 읽은 양 (API가 알려 줄 때만)
 
 
 class ModelAdapter(Protocol):
