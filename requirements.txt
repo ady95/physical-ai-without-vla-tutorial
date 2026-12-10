@@ -3,3 +3,7 @@ pydantic>=2
 python-dotenv
 pillow
 numpy
+
+# 07-3 온톨로지 실습(선택): 아래 두 줄의 주석을 풀어 설치합니다
+# rdflib>=7
+# pyshacl>=0.26

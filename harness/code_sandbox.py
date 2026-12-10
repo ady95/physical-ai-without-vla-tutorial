@@ -35,8 +35,12 @@ MAX_ROBOT_CALLS = 200  # 한 에피소드에서 robot 메서드를 부를 수 �
 ENTRY = "run_episode"
 
 
-def check_code(code: str) -> list[str]:
-    """규칙 위반 목록. 빈 목록이면 실행해도 된다."""
+def check_code(code: str, entry: str = ENTRY, objects: dict | None = None) -> list[str]:
+    """규칙 위반 목록. 빈 목록이면 실행해도 된다.
+
+    entry: 반드시 있어야 할 함수 이름. objects: {변수 이름: 부를 수 있는 메서드} (07-2의 Skill은 robot과 guard)
+    """
+    objects = objects or {"robot": ROBOT_METHODS}
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
@@ -56,12 +60,14 @@ def check_code(code: str) -> list[str]:
                 problems.append(f"{line}행: .{node.attr} 사용 금지 (파일·시스템 접근)")
             elif node.attr.startswith("_"):
                 problems.append(f"{line}행: 밑줄로 시작하는 속성 {node.attr} 접근 금지")
-            elif isinstance(node.value, ast.Name) and node.value.id == "robot" and node.attr not in ROBOT_METHODS:
-                problems.append(f"{line}행: robot.{node.attr}는 Robot API에 없음")
+            elif isinstance(node.value, ast.Name) and node.value.id in objects and \
+                    node.attr not in objects[node.value.id]:
+                problems.append(f"{line}행: robot.{node.attr}는 Robot API에 없음" if node.value.id == "robot"
+                                else f"{line}행: {node.value.id}.{node.attr}는 허용된 메서드가 아님")
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             problems.append(f"{line}행: global/nonlocal 사용 금지")
-    if not any(isinstance(n, ast.FunctionDef) and n.name == ENTRY for n in tree.body):
-        problems.append(f"{ENTRY}(robot) 함수가 없음")
+    if not any(isinstance(n, ast.FunctionDef) and n.name == entry for n in tree.body):
+        problems.append(f"{entry}(robot) 함수가 없음" if entry == ENTRY else f"{entry} 함수가 없음")
     return problems
 
 

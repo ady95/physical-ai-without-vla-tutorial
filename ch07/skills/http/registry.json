@@ -1,0 +1,557 @@
+{
+  "place_cube_on_surface_v1": {
+    "name": "place_cube_on_surface",
+    "version": 1,
+    "file": "place_cube_on_surface_v1.py",
+    "description": "Picks up the named 5 cm cube and places it at base-frame coordinates (x, y) on a surface of height surface_z, in meters. Retries boundedly after displacement or slip and verifies the released pose.",
+    "status": "rejected",
+    "static_check": [],
+    "created_by": "gpt-6.2-astra",
+    "round": 0,
+    "source_experiences": [
+      "lab06/agentic/normal/seed0",
+      "lab06/agentic/moved/seed1",
+      "lab06/agentic/drop/seed0",
+      "lab06/agentic/obstacle/seed0"
+    ],
+    "input_tokens": 1330,
+    "output_tokens": 1283,
+    "latency_s": 27.857,
+    "validation": [
+      {
+        "scenario": "normal",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 14.17
+      },
+      {
+        "scenario": "normal",
+        "seed": 1,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 15.21
+      },
+      {
+        "scenario": "normal",
+        "seed": 2,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 14.22
+      },
+      {
+        "scenario": "moved",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 9,
+        "disturbance": {
+          "after_action": 1,
+          "red_from": [
+            0.5827,
+            -0.1623
+          ],
+          "red_to": [
+            0.4827,
+            -0.1623
+          ]
+        },
+        "events": [],
+        "wall_s": 16.88
+      },
+      {
+        "scenario": "moved",
+        "seed": 1,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 15.44
+      },
+      {
+        "scenario": "moved",
+        "seed": 2,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 9,
+        "disturbance": {
+          "after_action": 1,
+          "red_from": [
+            0.6094,
+            -0.0977
+          ],
+          "red_to": [
+            0.6094,
+            -0.1977
+          ]
+        },
+        "events": [],
+        "wall_s": 16.47
+      },
+      {
+        "scenario": "drop",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 12,
+        "disturbance": {
+          "after_action": 4,
+          "tcp": [
+            0.5804,
+            -0.1637,
+            0.1569
+          ]
+        },
+        "events": [],
+        "wall_s": 22.59
+      },
+      {
+        "scenario": "drop",
+        "seed": 1,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 12,
+        "disturbance": {
+          "after_action": 4,
+          "tcp": [
+            0.4118,
+            -0.1355,
+            0.2088
+          ]
+        },
+        "events": [],
+        "wall_s": 24.83
+      },
+      {
+        "scenario": "drop",
+        "seed": 2,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 12,
+        "disturbance": {
+          "after_action": 4,
+          "tcp": [
+            0.6049,
+            -0.0993,
+            0.1564
+          ]
+        },
+        "events": [],
+        "wall_s": 23.14
+      },
+      {
+        "scenario": "obstacle",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Released cube at verified surface pose",
+        "robot_calls": 8,
+        "disturbance": {
+          "after_action": 3,
+          "wall": {
+            "name": "wall",
+            "center": [
+              0.5,
+              0.04,
+              0.125
+            ],
+            "size": [
+              0.5,
+              0.04,
+              0.25
+            ]
+          }
+        },
+        "events": [],
+        "wall_s": 17.84
+      },
+      {
+        "scenario": "obstacle",
+        "seed": 1,
+        "object": "red_block",
+        "success": false,
+        "claimed": false,
+        "message": "목표에서 1.3cm 떨어진 곳에서 멈췄습니다",
+        "robot_calls": 6,
+        "disturbance": {
+          "after_action": 3,
+          "wall": {
+            "name": "wall",
+            "center": [
+              0.5,
+              0.04,
+              0.125
+            ],
+            "size": [
+              0.5,
+              0.04,
+              0.25
+            ]
+          }
+        },
+        "events": [
+          {
+            "action": "move_to",
+            "args": [
+              0.55,
+              0.2,
+              0.52,
+              23.700000000000003
+            ],
+            "message": "목표에서 1.3cm 떨어진 곳에서 멈췄습니다"
+          }
+        ],
+        "wall_s": 12.61
+      },
+      {
+        "scenario": "obstacle",
+        "seed": 2,
+        "object": "red_block",
+        "success": false,
+        "claimed": false,
+        "message": "목표에서 1.0cm 떨어진 곳에서 멈췄습니다",
+        "robot_calls": 6,
+        "disturbance": {
+          "after_action": 3,
+          "wall": {
+            "name": "wall",
+            "center": [
+              0.5,
+              0.04,
+              0.125
+            ],
+            "size": [
+              0.5,
+              0.04,
+              0.25
+            ]
+          }
+        },
+        "events": [
+          {
+            "action": "move_to",
+            "args": [
+              0.55,
+              0.2,
+              0.52,
+              -39.9
+            ],
+            "message": "목표에서 1.0cm 떨어진 곳에서 멈췄습니다"
+          }
+        ],
+        "wall_s": 12.13
+      }
+    ]
+  },
+  "place_cube_on_surface_v2": {
+    "name": "place_cube_on_surface",
+    "version": 2,
+    "file": "place_cube_on_surface_v2.py",
+    "description": "Pick up obj and place its center over (x, y) on the surface at surface_z. Retry short moves using measured TCP feedback, and verify placement after release.",
+    "status": "approved",
+    "static_check": [],
+    "created_by": "gpt-6.2-astra",
+    "round": 1,
+    "source_experiences": [
+      "lab06/agentic/normal/seed0",
+      "lab06/agentic/moved/seed1",
+      "lab06/agentic/drop/seed0",
+      "lab06/agentic/obstacle/seed0"
+    ],
+    "input_tokens": 1456,
+    "output_tokens": 1321,
+    "latency_s": 30.68,
+    "validation": [
+      {
+        "scenario": "normal",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 14.54
+      },
+      {
+        "scenario": "normal",
+        "seed": 1,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 16.55
+      },
+      {
+        "scenario": "normal",
+        "seed": 2,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 14.61
+      },
+      {
+        "scenario": "moved",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 9,
+        "disturbance": {
+          "after_action": 1,
+          "red_from": [
+            0.5827,
+            -0.1623
+          ],
+          "red_to": [
+            0.4827,
+            -0.1623
+          ]
+        },
+        "events": [],
+        "wall_s": 17.12
+      },
+      {
+        "scenario": "moved",
+        "seed": 1,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 8,
+        "disturbance": null,
+        "events": [],
+        "wall_s": 15.77
+      },
+      {
+        "scenario": "moved",
+        "seed": 2,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 9,
+        "disturbance": {
+          "after_action": 1,
+          "red_from": [
+            0.6094,
+            -0.0977
+          ],
+          "red_to": [
+            0.6094,
+            -0.1977
+          ]
+        },
+        "events": [],
+        "wall_s": 16.49
+      },
+      {
+        "scenario": "drop",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 12,
+        "disturbance": {
+          "after_action": 4,
+          "tcp": [
+            0.5803,
+            -0.164,
+            0.1771
+          ]
+        },
+        "events": [],
+        "wall_s": 22.93
+      },
+      {
+        "scenario": "drop",
+        "seed": 1,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 12,
+        "disturbance": {
+          "after_action": 4,
+          "tcp": [
+            0.412,
+            -0.1355,
+            0.2285
+          ]
+        },
+        "events": [],
+        "wall_s": 25.15
+      },
+      {
+        "scenario": "drop",
+        "seed": 2,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 12,
+        "disturbance": {
+          "after_action": 4,
+          "tcp": [
+            0.6046,
+            -0.0996,
+            0.1765
+          ]
+        },
+        "events": [],
+        "wall_s": 22.52
+      },
+      {
+        "scenario": "obstacle",
+        "seed": 0,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 8,
+        "disturbance": {
+          "after_action": 3,
+          "wall": {
+            "name": "wall",
+            "center": [
+              0.5,
+              0.04,
+              0.125
+            ],
+            "size": [
+              0.5,
+              0.04,
+              0.25
+            ]
+          }
+        },
+        "events": [],
+        "wall_s": 17.32
+      },
+      {
+        "scenario": "obstacle",
+        "seed": 1,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 11,
+        "disturbance": {
+          "after_action": 3,
+          "wall": {
+            "name": "wall",
+            "center": [
+              0.5,
+              0.04,
+              0.125
+            ],
+            "size": [
+              0.5,
+              0.04,
+              0.25
+            ]
+          }
+        },
+        "events": [
+          {
+            "action": "move_to",
+            "args": [
+              0.55,
+              0.2,
+              0.55,
+              23.700000000000003
+            ],
+            "message": "목표에서 1.0cm 떨어진 곳에서 멈췄습니다"
+          },
+          {
+            "action": "move_to",
+            "args": [
+              0.55,
+              0.2,
+              0.55,
+              23.700000000000003
+            ],
+            "message": "목표에서 1.0cm 떨어진 곳에서 멈췄습니다"
+          },
+          {
+            "action": "move_to",
+            "args": [
+              0.55,
+              0.2,
+              0.55,
+              23.700000000000003
+            ],
+            "message": "목표에서 1.0cm 떨어진 곳에서 멈췄습니다"
+          }
+        ],
+        "wall_s": 23.29
+      },
+      {
+        "scenario": "obstacle",
+        "seed": 2,
+        "object": "red_block",
+        "success": true,
+        "claimed": true,
+        "message": "Placement verified",
+        "robot_calls": 8,
+        "disturbance": {
+          "after_action": 3,
+          "wall": {
+            "name": "wall",
+            "center": [
+              0.5,
+              0.04,
+              0.125
+            ],
+            "size": [
+              0.5,
+              0.04,
+              0.25
+            ]
+          }
+        },
+        "events": [],
+        "wall_s": 17.75
+      }
+    ]
+  }
+}

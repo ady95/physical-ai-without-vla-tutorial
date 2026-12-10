@@ -51,14 +51,14 @@ MOVE_OFFSETS = [(0.0, 0.10), (0.0, -0.10), (0.10, 0.0), (-0.10, 0.0)]
 class Disturber:
     """행동이 끝날 때마다 불려, 조건이 맞으면 교란을 한 번 넣는다."""
 
-    def __init__(self, backend, scenario):
-        self.backend, self.scenario = backend, scenario
+    def __init__(self, backend, scenario, obj="red_block"):
+        self.backend, self.scenario, self.obj = backend, scenario, obj
         self.fired, self.event = False, None
         self.n_actions = 0
 
     def _new_red_position(self, s):
-        red = s["objects"]["red_block"]
-        others = [p for n, p in s["objects"].items() if n != "red_block"]
+        red = s["objects"][self.obj]
+        others = [p for n, p in s["objects"].items() if n != self.obj]
         for dx, dy in MOVE_OFFSETS:
             x, y = red[0] + dx, red[1] + dy
             if LAYOUT_X[0] <= x <= LAYOUT_X[1] and LAYOUT_Y[0] <= y <= LAYOUT_Y[1] and \
@@ -71,15 +71,15 @@ class Disturber:
         if self.fired or self.scenario == "normal" or not r.get("ok"):
             return
         s = r.get("state") or {}
-        tcp, red = s.get("tcp_position_m"), s.get("objects", {}).get("red_block")
+        tcp, red = s.get("tcp_position_m"), s.get("objects", {}).get(self.obj)
         if not tcp or not red:
             return
         if self.scenario == "moved" and name == "move_to" and not s["holding"] and tcp[2] >= 0.08 \
                 and math.dist(tcp[:2], red[:2]) < 0.03:
             new = self._new_red_position(s)
             if new:
-                self.backend.disturb("move_object", name="red_block", x=new[0], y=new[1],
-                                     yaw_deg=s["objects_yaw_deg"].get("red_block", 0.0))
+                self.backend.disturb("move_object", name=self.obj, x=new[0], y=new[1],
+                                     yaw_deg=s["objects_yaw_deg"].get(self.obj, 0.0))
                 self._fire({"red_from": red[:2], "red_to": list(new)})
         elif self.scenario == "drop" and name == "move_to" and s["holding"] and red[2] > 0.06:
             self.backend.disturb("drop")
@@ -118,11 +118,16 @@ def run_direct(robot, backend, model, scenario, seed, instructions):
             "disturbance": dist.event}
 
 
-def run_agentic(robot, backend, model, scenario, seed, instructions, max_calls, clock):
-    dist = Disturber(backend, scenario)
-    loop = AgentLoop(model, robot, instructions, guard=SafetyGuard(), max_calls=max_calls, after_action=dist,
-                     clock=clock, fixed_objects=FIXED)
-    r = loop.run(TASK, key=f"lab06/agentic/{scenario}/seed{seed}")
+def run_agentic(robot, backend, model, scenario, seed, instructions, max_calls, clock, task=TASK, obj="red_block",
+                key=None, loop_cls=AgentLoop, on_runner=None, **loop_kw):
+    """07장도 이 함수를 쓴다: task·obj로 과제를 바꾸고, extra_tools로 run_skill 같은 도구를 더한다.
+    on_runner: Skill 실행기. Skill 안에서 실행되는 행동에도 같은 교란이 걸리도록 Disturber를 연결한다."""
+    dist = Disturber(backend, scenario, obj)
+    if on_runner is not None:
+        on_runner.after_action = dist
+    loop = loop_cls(model, robot, instructions, guard=SafetyGuard(), max_calls=max_calls, after_action=dist,
+                    clock=clock, fixed_objects=FIXED, **loop_kw)
+    r = loop.run(task, key=key or f"lab06/agentic/{scenario}/seed{seed}")
     steps = [asdict(s) for s in r.steps]
     sim_inf = [s["sim_during_inference_s"] for s in steps if s["sim_during_inference_s"] is not None]
     return {"model_calls": r.model_calls, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
@@ -130,7 +135,7 @@ def run_agentic(robot, backend, model, scenario, seed, instructions, max_calls, 
                                                                   for s in steps),
             "steps": steps, "guard_rejections": r.guard_rejections, "claimed_success": r.claimed_success,
             "finished": r.finished, "summary": r.summary, "stop_reason": r.stop_reason, "disturbance": dist.event,
-            "sim_during_inference_s": round(sum(sim_inf), 2)}
+            "sim_during_inference_s": round(sum(sim_inf), 2), "primitive_actions": dist.n_actions}
 
 
 def main():

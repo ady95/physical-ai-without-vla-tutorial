@@ -98,18 +98,27 @@ class AgentResult:
 
 
 class AgentLoop:
-    """모델 + 도구 + Safety Guard. after_action(name, result)는 실험에서 교란을 넣는 데 쓴다 (06-4)."""
+    """모델 + 도구 + Safety Guard. after_action(name, result)는 실험에서 교란을 넣는 데 쓴다 (06-4).
+
+    extra_tools: [(ToolSpec, handler)] — 07장의 run_skill처럼 도구를 더한다. handler(args) -> (모델에게 줄 결과, 가드 거절 여부)
+    """
 
     def __init__(self, model, robot, instructions: str, guard: SafetyGuard | None = None, max_calls: int = 30,
-                 after_action=None, clock=None, fixed_objects: dict | None = None):
+                 after_action=None, clock=None, fixed_objects: dict | None = None, extra_tools=None):
         self.model, self.robot, self.guard = model, robot, guard or SafetyGuard()
         self.instructions = instructions + "\n" + AGENT_RULES
         self.max_calls, self.after_action = max_calls, after_action
         self.clock = clock  # 시뮬레이션 시간을 읽는 함수 (06-2: 추론하는 동안 시뮬레이션이 흐르는가)
         self.fixed = fixed_objects or {}
+        self.extra = {spec.name: handler for spec, handler in (extra_tools or [])}
+        self.tools = TOOLS[:-1] + [spec for spec, _ in (extra_tools or [])] + TOOLS[-1:]  # finish는 맨 끝
 
     def _act(self, name: str, args: dict) -> tuple[dict, bool]:
         """도구 하나를 실행하고 (모델에게 줄 결과, 가드 거절 여부)."""
+        if name in self.extra:
+            out, rejected = self.extra[name](args)
+            out["state"] = compact_state(self.robot.get_state(), self.fixed)
+            return out, rejected
         if name == "get_state":
             return {"ok": True, "state": compact_state(self.robot.get_state(), self.fixed)}, False
         if name in ("check_move", "move_to"):
@@ -139,7 +148,7 @@ class AgentLoop:
         for k in range(self.max_calls):
             t_sim = self.clock() if self.clock else None
             resp = self.model.generate(ModelRequest(instructions=self.instructions, prompt=f"Task: {task}",
-                                                    tools=TOOLS, history=history, replay_key=f"{key}/call{k}"))
+                                                    tools=self.tools, history=history, replay_key=f"{key}/call{k}"))
             sim_inf = round(self.clock() - t_sim, 3) if self.clock else None
             res.model_calls += 1
             res.input_tokens += resp.input_tokens or 0

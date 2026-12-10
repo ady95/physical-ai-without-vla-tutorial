@@ -54,6 +54,11 @@ def _inside(point, center, size, margin) -> bool:
     return all(abs(p - c) <= s / 2 + margin for p, c, s in zip(point, center, size))
 
 
+def _box_dist(point, center, size) -> float:
+    """점에서 축 정렬 상자까지의 거리 (안이면 0)."""
+    return float(np.linalg.norm([max(abs(p - c) - s / 2, 0.0) for p, c, s in zip(point, center, size)]))
+
+
 class SafetyGuard:
     def __init__(self, rules=RULES, min_q2=MIN_Q2_RAD):
         self.rules = tuple(rules)
@@ -85,6 +90,7 @@ class SafetyGuard:
         n = max(1, int(np.ceil(np.linalg.norm(goal - start) / PATH_STEP_M)))
         q = np.asarray(state["joint_positions_rad"][:7], float)
         holding = bool(state.get("holding"))
+        start_d = None  # 07-4에서 발견: 출발 자세가 이미 여유 거리 안에 있으면, 멀어지는 이동까지 막아 교착이 생긴다
         for i in range(n + 1):
             p = start + (goal - start) * i / n
             spheres = [(p + [0, 0, h], HAND_RADIUS_M) for h in HAND_SEGMENT_M]
@@ -94,10 +100,17 @@ class SafetyGuard:
             if ok:
                 frames, _, _ = fk_frames(q)
                 spheres += [(frames[k][:3, 3], LINK_RADIUS_M) for k in (3, 4, 5, 6)]
-            for name, ob in obstacles.items():
-                for c, r in spheres:
-                    if _inside(c, ob["center_m"], ob["size_m"], r + OBSTACLE_PAD_M):
-                        return {"obstacle": name, "at_m": [round(float(v), 3) for v in p], "progress": round(i / n, 2)}
+            dists = {(name, k): _box_dist(c, ob["center_m"], ob["size_m"])
+                     for name, ob in obstacles.items() for k, (c, r) in enumerate(spheres)}
+            if start_d is None:
+                start_d = dists
+            for (name, k), d in dists.items():
+                margin = spheres[k][1] + OBSTACLE_PAD_M
+                d0 = start_d.get((name, k), np.inf)
+                # 출발 때 여유 거리 밖이던 부분: 여유 거리 안으로 들어가면 충돌로 본다 (06장과 같은 기준)
+                # 출발부터 여유 거리 안이던 부분: 출발 때보다 1cm 넘게 가까워질 때만 충돌로 본다 (멀어지는 이동은 허용)
+                if (d0 >= margin and d < margin) or (d0 < margin and d < d0 - 0.01):
+                    return {"obstacle": name, "at_m": [round(float(v), 3) for v in p], "progress": round(i / n, 2)}
         return None
 
     def _clearance_z(self, state, holding):
@@ -128,6 +141,7 @@ class SafetyGuard:
             v.violations.append({"rule": "singularity", "message": f"이 자세는 관절 2가 {q[1]:.3f} rad로 0에 가까워 "
                                  "팔이 목표에서 미끄러질 수 있습니다 (특이 자세)"})
             z2 = self._singular_free_z(x, y, z, yaw_deg, q_seed)
+            v.info["suggested_z"] = z2  # 07-2: Skill 코드가 읽을 수 있게 숫자로도 둔다
             v.suggestion = f"같은 x, y에서 z={z2:g}로 가세요" if z2 is not None else "다른 위치를 거쳐 가세요"
         if "collision" in self.rules:
             hit = self._collisions(state, (x, y, z), yaw_deg)
@@ -136,6 +150,7 @@ class SafetyGuard:
                 v.violations.append({"rule": "collision", "message": f"직선 경로의 {int(hit['progress'] * 100)}% 지점 "
                                      f"{hit['at_m']}에서 장애물 {hit['obstacle']}과 부딪힙니다"})
                 cz = self._clearance_z(state, bool(state.get("holding")))
+                v.info["clearance_z"] = cz
                 v.suggestion = ((v.suggestion + " / ") if v.suggestion else "") + \
                     f"먼저 지금 위치에서 z={cz:g} 이상으로 올라간 뒤, 그 높이로 장애물 위를 지나가세요"
         v.ok = not v.violations
