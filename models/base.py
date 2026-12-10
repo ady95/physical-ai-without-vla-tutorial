@@ -23,14 +23,38 @@ class ImageInput:
 
 
 @dataclass
+class ToolSpec:
+    """모델에게 보여 줄 도구 하나 (06-1). 인자는 Pydantic 모델로 정의한다."""
+
+    name: str
+    description: str
+    parameters: type[BaseModel]
+
+
+@dataclass
+class ToolCall:
+    """모델이 요청한 도구 호출 하나."""
+
+    id: str
+    name: str
+    arguments: dict
+
+
+@dataclass
 class ModelRequest(Generic[T]):
     """모델 호출 한 번에 필요한 모든 것."""
 
     instructions: str  # 시스템 지시 (역할, 규칙)
-    prompt: str  # 이번 호출의 질문
+    prompt: str  # 이번 호출의 질문 (history가 있으면 대화의 첫 질문)
     images: list[ImageInput] = field(default_factory=list)
     output_schema: type[T] | None = None  # Pydantic 모델 → JSON Schema 구조화 출력
     replay_key: str | None = None  # Record & Replay 키를 직접 정할 때 (02-5: 프롬프트에 매번 다른 로봇 상태가 들어가는 경우)
+    tools: list[ToolSpec] = field(default_factory=list)  # 06-1: 모델이 부를 수 있는 도구
+    # 06-1: prompt 뒤에 이어지는 대화. 회사마다 형식이 다르므로 중립 형식으로 적고 어댑터가 바꾼다.
+    #   {"type": "text", "role": "assistant"|"user", "text": ...}
+    #   {"type": "tool_call", "id": ..., "name": ..., "arguments": {...}}
+    #   {"type": "tool_result", "id": ..., "output": "..."}
+    history: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -45,6 +69,7 @@ class ModelResponse(Generic[T]):
     output_tokens: int | None
     replayed: bool = False  # Record & Replay로 재생된 응답이면 True
     raw: dict[str, Any] = field(default_factory=dict)
+    tool_calls: list[ToolCall] = field(default_factory=list)  # 06-1: 모델이 요청한 도구 호출 (없으면 빈 목록)
 
 
 class ModelAdapter(Protocol):

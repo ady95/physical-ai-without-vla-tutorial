@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import base64
+import json
 import mimetypes
 import os
 import time
 
 from openai import OpenAI
 
-from .base import ModelRequest, ModelResponse, T
+from .base import ModelRequest, ModelResponse, T, ToolCall
 
 DEFAULT_MODEL = "gpt-6.2-astra"
 
@@ -33,10 +34,23 @@ class OpenAIAdapter:
         content = [{"type": "input_text", "text": request.prompt}]
         for img in request.images:
             content.append({"type": "input_image", "image_url": image_to_data_url(img.path), "detail": img.detail})
-        return [{"role": "user", "content": content}]
+        items = [{"role": "user", "content": content}]
+        for h in request.history:  # 06-1: 중립 형식의 대화를 Responses API 항목으로 바꾼다
+            if h["type"] == "text":
+                items.append({"role": h["role"], "content": h["text"]})
+            elif h["type"] == "tool_call":
+                items.append({"type": "function_call", "call_id": h["id"], "name": h["name"],
+                              "arguments": json.dumps(h["arguments"], ensure_ascii=False)})
+            elif h["type"] == "tool_result":
+                items.append({"type": "function_call_output", "call_id": h["id"], "output": h["output"]})
+        return items
 
     def generate(self, request: ModelRequest[T]) -> ModelResponse[T]:
         kwargs = {"model": self.model, "instructions": request.instructions, "input": self.build_input(request)}
+        if request.tools:
+            kwargs["tools"] = [{"type": "function", "name": t.name, "description": t.description,
+                                "parameters": strict_schema(t.parameters), "strict": True} for t in request.tools]
+            kwargs["parallel_tool_calls"] = False  # 한 번에 도구 하나: 결과를 보고 다음을 정하게 한다
         if request.output_schema is not None:
             kwargs["text"] = {
                 "format": {
@@ -51,7 +65,9 @@ class OpenAIAdapter:
         latency = time.perf_counter() - t0
 
         text = resp.output_text
-        parsed = request.output_schema.model_validate_json(text) if request.output_schema else None
+        parsed = request.output_schema.model_validate_json(text) if request.output_schema and text else None
+        calls = [ToolCall(id=o.call_id, name=o.name, arguments=json.loads(o.arguments or "{}"))
+                 for o in resp.output if getattr(o, "type", "") == "function_call"]
         usage = resp.usage
         return ModelResponse(
             text=text,
@@ -60,6 +76,7 @@ class OpenAIAdapter:
             latency_s=round(latency, 3),
             input_tokens=getattr(usage, "input_tokens", None),
             output_tokens=getattr(usage, "output_tokens", None),
+            tool_calls=calls,
         )
 
 

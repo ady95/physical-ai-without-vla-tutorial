@@ -16,7 +16,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .base import ModelAdapter, ModelRequest, ModelResponse, T
+from .base import ModelAdapter, ModelRequest, ModelResponse, T, ToolCall
 
 
 def request_key(model: str, request: ModelRequest) -> str:
@@ -32,6 +32,8 @@ def request_key(model: str, request: ModelRequest) -> str:
         h.update(img.detail.encode())
     if request.output_schema is not None:
         h.update(json.dumps(request.output_schema.model_json_schema(), sort_keys=True).encode())
+    if request.tools:  # 06-1. 도구가 없는 요청의 키는 예전과 같다
+        h.update(("tools:" + ",".join(t.name for t in request.tools)).encode())
     return h.hexdigest()[:16]
 
 
@@ -60,9 +62,11 @@ class ReplayAdapter:
         key = request_key(self.model, request)
         if self.mode in ("replay", "auto") and key in self._cache:
             rec = self._cache[key]
-            parsed = request.output_schema.model_validate_json(rec["text"]) if request.output_schema else None
+            parsed = request.output_schema.model_validate_json(rec["text"]) if request.output_schema and rec["text"] else None
+            calls = [ToolCall(**c) for c in rec.get("tool_calls", [])]
             return ModelResponse(text=rec["text"], parsed=parsed, model=rec["model"], latency_s=rec["latency_s"],
-                                 input_tokens=rec["input_tokens"], output_tokens=rec["output_tokens"], replayed=True)
+                                 input_tokens=rec["input_tokens"], output_tokens=rec["output_tokens"], replayed=True,
+                                 tool_calls=calls)
         if self.mode == "replay":
             raise KeyError(f"기록된 응답이 없습니다 (key={key}). record 모드로 먼저 실행하세요.")
 
@@ -77,6 +81,8 @@ class ReplayAdapter:
             "input_tokens": resp.input_tokens,
             "output_tokens": resp.output_tokens,
         }
+        if resp.tool_calls:  # 06-1: 도구 호출도 함께 기록해야 재생할 수 있다
+            rec["tool_calls"] = [{"id": c.id, "name": c.name, "arguments": c.arguments} for c in resp.tool_calls]
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")

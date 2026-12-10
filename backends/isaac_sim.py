@@ -68,6 +68,8 @@ class IsaacSimBackend:
         self.on_step = on_step  # 스텝마다 부르는 함수 (영상 녹화)
         self.steps = 0
         self._obs = None  # 관찰 카메라 (처음 observe할 때 만든다)
+        self.obstacles = {}  # 06장: 지금 놓인 고정 장애물 {이름: {"center_m", "size_m"}}
+        self._obstacle_prims = {}  # 한 번 만든 장애물 prim은 지우지 않고 치울 때 멀리 옮긴다
         self._build_scene()
         self.cfg = load_cumotion_supported_robot("franka")
         self.kin = self.cfg.kinematics
@@ -142,7 +144,8 @@ class IsaacSimBackend:
             gripper_width_m=round(width, 4),
             holding=franka.GRASP_MIN_WIDTH_M < width < franka.GRIPPER_MAX_WIDTH_M - 0.005,
             joint_positions_rad=[round(float(v), 4) for v in self.joints()],
-            objects=objects, sim_time_s=round(self.steps * DT, 3), objects_yaw_deg=yaws)
+            objects=objects, sim_time_s=round(self.steps * DT, 3), objects_yaw_deg=yaws,
+            obstacles={n: dict(o) for n, o in self.obstacles.items()})
 
     def _result(self, ok, action, message, **detail):
         return ActionResult(ok=ok, action=action, message=message, state=self.get_state(), detail=detail)
@@ -219,6 +222,8 @@ class IsaacSimBackend:
 
     def reset(self, seed=0):
         """블록을 seed로 정한 무작위 배치에 놓고 팔을 준비 자세로 되돌린다 (03-2 실험 제어용, AI 도구 아님)."""
+        if self.obstacles:  # 06장: 이전 에피소드의 장애물을 치운다
+            self.disturb("clear_obstacles")
         for name, (x, y, yaw) in random_layout(seed).items():
             h = math.radians(yaw) / 2
             self.bodies[name].set_world_poses(positions=[[x, y, CUBE_SIZE / 2]], orientations=[[math.cos(h), 0.0, 0.0, math.sin(h)]])
@@ -267,6 +272,44 @@ class IsaacSimBackend:
         depth, _ = self._obs["sensor"].get_data("distance_to_image_plane")
         return encode_observation(to_np(rgb)[..., :3].astype(np.uint8), to_np(depth).astype(np.float32).squeeze(),
                                   self._obs["intr"], OBS_CAM["eye"], self._obs["rot"], round(self.steps * DT, 3))
+
+    # ------------------------------------------------------------ 실험 제어 (06장, AI 도구 아님)
+    def disturb(self, kind, **kw):
+        """작업 도중 장면을 바꾼다. 실패 감지·복구 실험에서 실험자가 부른다.
+
+        move_object(name, x, y[, yaw_deg]) : 블록을 다른 곳으로 옮긴다 (누가 치운 상황)
+        drop()                              : 그리퍼를 연다 (들고 가던 물체가 미끄러진 상황)
+        add_obstacle(name, center, size)    : 고정 장애물(정적 충돌체 상자)을 놓는다
+        clear_obstacles()                   : 장애물을 모두 치운다
+        """
+        if kind == "move_object":
+            name, h = kw["name"], math.radians(float(kw.get("yaw_deg", 0.0))) / 2
+            self.bodies[name].set_world_poses(positions=[[float(kw["x"]), float(kw["y"]), CUBE_SIZE / 2]],
+                                              orientations=[[math.cos(h), 0.0, 0.0, math.sin(h)]])
+            self.bodies[name].set_velocities(linear_velocities=[[0.0, 0.0, 0.0]], angular_velocities=[[0.0, 0.0, 0.0]])
+            self.step(10)
+        elif kind == "drop":
+            self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)
+            self.step(30)  # 떨어진 물체가 멈출 때까지
+        elif kind == "add_obstacle":
+            name, center, size = kw["name"], [float(v) for v in kw["center"]], [float(v) for v in kw["size"]]
+            path = f"/World/obstacle_{name}"
+            if name not in self._obstacle_prims:
+                Cube(paths=path, positions=center, sizes=1.0, scales=size, colors=[0.55, 0.55, 0.55])
+                GeomPrim(paths=path, apply_collision_apis=True)  # 정적 충돌체 (06장 준비에서 팔을 막는 것 확인)
+                self._obstacle_prims[name] = GeomPrim(paths=path)
+            else:
+                self._obstacle_prims[name].set_world_poses(positions=[center])
+            self.obstacles[name] = {"center_m": center, "size_m": size}
+            self.step(5)
+        elif kind == "clear_obstacles":
+            for name in list(self.obstacles):
+                self._obstacle_prims[name].set_world_poses(positions=[[10.0, 10.0, -5.0]])  # 작업 공간 밖으로
+            self.obstacles.clear()
+            self.step(5)
+        else:
+            return self._result(False, "disturb", f"알 수 없는 교란: {kind}")
+        return self._result(True, "disturb", kind)
 
     def home(self):
         self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)

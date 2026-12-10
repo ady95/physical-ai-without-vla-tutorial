@@ -16,7 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from robots.interface import ActionResult, RobotState
 
-ACTIONS = ("get_state", "move_to", "move_joints", "grasp", "release", "home", "reset", "observe", "annotate", "shutdown")
+ACTIONS = ("get_state", "move_to", "move_joints", "grasp", "release", "home", "reset", "observe", "annotate", "shutdown",
+           "disturb", "configure")
 
 
 class HttpBackend:
@@ -57,6 +58,14 @@ class HttpBackend:
     def reset(self, seed=0):
         """장면을 seed 배치로 되돌린다 (03-2 실험 제어용)."""
         return ActionResult.from_dict(self._post("reset", seed=seed))
+
+    def disturb(self, kind, **kw):
+        """작업 도중 장면을 바꾼다 (06장 실험 제어용, AI 도구 아님)."""
+        return ActionResult.from_dict(self._post("disturb", kind=kind, **kw))
+
+    def configure(self, **opts):
+        """서버 동작 설정 (06-2). idle_physics=False면 요청을 기다리는 동안 물리 엔진을 멈춘다."""
+        return self._post("configure", **opts)
 
     def annotate(self, **info):
         """로봇은 움직이지 않고 서버에 표시할 정보(AI 판단 등)만 보낸다. 영상 녹화용."""
@@ -99,11 +108,12 @@ def serve(backend, host="127.0.0.1", port=8800, idle=None, on_command=None):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     print(f"ROBOT_SERVER ready http://{host}:{port} backend={backend.name}", flush=True)
     running = True
+    idle_physics = True  # 06-2: False면 요청을 기다리는 동안(모델이 추론하는 동안) 시뮬레이션을 멈춘다
     while running:
         try:
             action, kwargs, done = jobs.get_nowait()
         except queue.Empty:
-            idle() if idle else time.sleep(0.005)
+            idle() if (idle and idle_physics) else time.sleep(0.005)
             continue
         if on_command:
             on_command(action, kwargs)
@@ -113,6 +123,10 @@ def serve(backend, host="127.0.0.1", port=8800, idle=None, on_command=None):
             for _ in range(int(float(kwargs.get("hold_s") or 0) * 60)):
                 idle() if idle else None
             done["result"] = {"ok": True}
+        elif action == "configure":
+            if "idle_physics" in kwargs:
+                idle_physics = bool(kwargs["idle_physics"])
+            done["result"] = {"ok": True, "idle_physics": idle_physics}
         elif action == "get_state":
             done["result"] = asdict(backend.get_state())
         elif action == "observe":

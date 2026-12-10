@@ -30,13 +30,14 @@ class FakeBackend:
         self.yaws = {n: 0.0 for n in BLOCKS}
         self.t = 0.0
         self.q = list(franka.READY_JOINTS)  # 관절 각도: move_to는 IK로, move_joints는 그대로 갱신
+        self.obstacles = {}  # 06장: 장애물은 상태에만 나타난다. 가짜 로봇은 충돌을 계산하지 않는다
 
     def get_state(self) -> RobotState:
         return RobotState(tcp_position_m=[round(v, 4) for v in self.tcp], tcp_yaw_deg=self.yaw,
                           gripper_width_m=self.width, holding=self.held is not None,
                           joint_positions_rad=[round(v, 4) for v in self.q],
                           objects=copy.deepcopy(self.objects), sim_time_s=round(self.t, 3),
-                          objects_yaw_deg=dict(self.yaws))
+                          objects_yaw_deg=dict(self.yaws), obstacles=copy.deepcopy(self.obstacles))
 
     def _result(self, ok, action, message="", **detail):
         return ActionResult(ok=ok, action=action, message=message, state=self.get_state(), detail=detail)
@@ -95,6 +96,25 @@ class FakeBackend:
         for name, (x, y, yaw) in random_layout(seed).items():
             self.objects[name], self.yaws[name] = [x, y, CUBE_SIZE / 2], yaw
         return self._result(True, "reset", f"seed={seed}")
+
+    def disturb(self, kind, **kw):
+        """06장 실험 제어 (Isaac Sim 백엔드와 같은 종류). AI 도구가 아니다."""
+        self.t += 1.0
+        if kind == "move_object":
+            name = kw["name"]
+            if self.held == name:
+                self.held, self.width = None, franka.GRIPPER_MAX_WIDTH_M
+            self.objects[name] = [float(kw["x"]), float(kw["y"]), CUBE_SIZE / 2]
+            self.yaws[name] = fold_yaw(float(kw.get("yaw_deg", 0.0)))
+        elif kind == "drop":
+            self.release()
+        elif kind == "add_obstacle":
+            self.obstacles[kw["name"]] = {"center_m": [float(v) for v in kw["center"]], "size_m": [float(v) for v in kw["size"]]}
+        elif kind == "clear_obstacles":
+            self.obstacles.clear()
+        else:
+            return self._result(False, "disturb", f"알 수 없는 교란: {kind}")
+        return self._result(True, "disturb", kind)
 
     def observe(self):
         raise NotImplementedError("가짜 백엔드에는 카메라가 없습니다. 04-3은 Isaac Sim이나 저장된 관찰 파일로 실습합니다")
