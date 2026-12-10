@@ -111,7 +111,7 @@ class AgentLoop:
 
     def __init__(self, model, robot, instructions: str, guard: SafetyGuard | None = None, max_calls: int = 30,
                  after_action=None, clock=None, fixed_objects: dict | None = None, extra_tools=None,
-                 history_window: int | None = None):
+                 history_window: int | None = None, on_call=None):
         self.model, self.robot, self.guard = model, robot, guard or SafetyGuard()
         self.instructions = instructions + "\n" + AGENT_RULES
         self.max_calls, self.after_action = max_calls, after_action
@@ -120,6 +120,7 @@ class AgentLoop:
         self.extra = {spec.name: handler for spec, handler in (extra_tools or [])}
         self.tools = TOOLS[:-1] + [spec for spec, _ in (extra_tools or [])] + TOOLS[-1:]  # finish는 맨 끝
         self.history_window = history_window  # 09-4: 최근 도구 결과 N개만 그대로 보내고, 그 앞은 한 줄 요약으로
+        self.on_call = on_call  # 영상 녹화용: on_call(k, name, args, resp, result) — 도구를 실행하기 전(result=None)과 후에 불린다
 
     def _windowed(self, history: list[dict]) -> list[dict]:
         """오래된 도구 결과(장면 상태가 통째로 들어 있다)를 한 줄 요약으로 바꿔 입력 토큰을 줄인다."""
@@ -193,14 +194,20 @@ class AgentLoop:
             if call.name == "finish":
                 res.finished, res.claimed_success = True, bool(call.arguments.get("success"))
                 res.summary = call.arguments.get("summary", "")
+                if self.on_call:
+                    self.on_call(k, call.name, call.arguments, resp, {"ok": True})
                 res.steps.append(StepLog(k, "finish", call.arguments, None, False, res.summary, resp.latency_s,
                                          resp.input_tokens or 0, resp.output_tokens or 0, sim_inf))
                 res.stop_reason = "finish"
                 break
+            if self.on_call:
+                self.on_call(k, call.name, call.arguments, resp, None)
             try:
                 out, rejected = self._act(call.name, call.arguments)
             except (KeyError, TypeError, ValueError) as e:  # 09-3: 인자가 빠지거나 틀린 호출 (strict 출력이 없는 로컬 모델)
                 out, rejected = {"ok": False, "message": f"invalid arguments for {call.name}: {e!r}"}, False
+            if self.on_call:
+                self.on_call(k, call.name, call.arguments, resp, out)
             res.guard_rejections += int(rejected)
             history.append({"type": "tool_result", "id": call.id, "output": json.dumps(out, ensure_ascii=False)})
             msg = out.get("message") or ("; ".join(v["message"] for v in out.get("violations", [])))

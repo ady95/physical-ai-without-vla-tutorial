@@ -68,6 +68,10 @@ class Recorder:
             return
         if action in ("get_state", "shutdown", "reset", "observe", "configure"):
             self.active = False
+            if action == "reset":  # 에피소드가 바뀌면 호출 수를 새로 센다 (한 영상에 에피소드 여러 개)
+                self.calls = 0  # AI 표시(self.ai)는 남긴다: Code as Policy는 생성 코드가 실행 직전에 reset을 부른다
+            return
+        if action == "disturb":  # 06장 교란은 실험자가 넣는 것이라 Robot API 호출 수에 넣지 않는다
             return
         self.calls += 1
         args = ", ".join(f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}" for k, v in kwargs.items())
