@@ -55,9 +55,10 @@ class HttpBackend:
     def home(self):
         return ActionResult.from_dict(self._post("home"))
 
-    def reset(self, seed=0):
-        """장면을 seed 배치로 되돌린다 (03-2 실험 제어용)."""
-        return ActionResult.from_dict(self._post("reset", seed=seed))
+    def reset(self, seed=0, scene=None):
+        """장면을 seed 배치로 되돌린다 (03-2 실험 제어용). scene은 10장의 장면 이름."""
+        kw = {"seed": seed} if scene in (None, "default") else {"seed": seed, "scene": scene}
+        return ActionResult.from_dict(self._post("reset", **kw))
 
     def disturb(self, kind, **kw):
         """작업 도중 장면을 바꾼다 (06장 실험 제어용, AI 도구 아님)."""

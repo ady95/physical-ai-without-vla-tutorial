@@ -13,7 +13,7 @@ import numpy as np
 import cumotion
 import isaacsim.core.experimental.utils.app as app_utils
 import isaacsim.core.experimental.utils.stage as stage_utils
-from isaacsim.core.experimental.objects import Cube, DomeLight, GroundPlane
+from isaacsim.core.experimental.objects import Cube, Cylinder, DomeLight, GroundPlane, Sphere
 from isaacsim.core.experimental.prims import Articulation, GeomPrim, RigidPrim
 from isaacsim.core.rendering_manager import RenderingManager
 from isaacsim.core.simulation_manager import SimulationManager
@@ -27,7 +27,8 @@ from harness.observation import look_at
 from robots import franka
 from robots.interface import ActionResult, RobotState
 
-from .scene_spec import BLOCKS, CUBE_SIZE, TRAY, fold_yaw, random_layout
+from .scene_spec import (BALL_ANGULAR_DAMPING, BLOCKS, COLORS, CUBE_SIZE, OBJECT_MASS_KG, SCENES, TRAY, fold_yaw_shape,
+                         scene_layout)
 
 ROBOT_PATH = "/World/franka"
 FRANKA_USD = "/Isaac/Robots/FrankaRobotics/FrankaPanda/franka.usd"
@@ -38,6 +39,7 @@ ARRIVE_TOL_M = 0.01  # 손가락 끝이 목표에서 1cm 안이면 도착
 JOINT_TOL_RAD = 0.02  # move_joints: 관절이 목표에서 이 안이면 도착
 OBS_CAM = {"eye": [1.40, 0.0, 0.90], "target": [0.50, -0.05, 0.0], "res": (480, 640), "focal_cm": 1.8}  # 02-2 장면 카메라
 OBS_RENDER_STEPS = 10  # 관찰 직전에 렌더링하며 진행할 스텝 수
+PARK_XY = (8.0, 8.0)  # 10장: 지금 장면에 없는 물체를 치워 두는 곳 (작업 공간 밖)
 
 
 def to_np(x):
@@ -70,6 +72,9 @@ class IsaacSimBackend:
         self._obs = None  # 관찰 카메라 (처음 observe할 때 만든다)
         self.obstacles = {}  # 06장: 지금 놓인 고정 장애물 {이름: {"center_m", "size_m"}}
         self._obstacle_prims = {}  # 한 번 만든 장애물 prim은 지우지 않고 치울 때 멀리 옮긴다
+        self.scene = "default"  # 10장: 지금 장면 (reset(scene=...)으로 바꾼다)
+        self.info = {n: {"shape": "cube", "size_m": [CUBE_SIZE] * 3} for n in BLOCKS}  # 물체마다 모양과 크기
+        self.active = list(BLOCKS)  # 지금 장면에 놓인 물체
         self._build_scene()
         self.cfg = load_cumotion_supported_robot("franka")
         self.kin = self.cfg.kinematics
@@ -94,6 +99,8 @@ class IsaacSimBackend:
         GeomPrim(paths=tray, apply_collision_apis=True)
         self.blocks = {name: GeomPrim(paths=f"/World/{name}") for name in BLOCKS}
         self.bodies = {name: RigidPrim(paths=f"/World/{name}") for name in BLOCKS}
+        self.trays = {TRAY["name"]: GeomPrim(paths=tray)}
+        self._build_scene_objects()
 
         self.arm = Articulation(ROBOT_PATH)
         self.arm.set_default_state(dof_positions=[franka.READY_JOINTS])
@@ -105,6 +112,45 @@ class IsaacSimBackend:
         names = list(self.arm.link_names)
         self.hand = GeomPrim(paths=self.arm.link_paths[0][names.index("panda_hand")])
         self.step(60)  # 블록 안착
+
+    def _build_scene_objects(self):
+        """10장 장면의 물체와 트레이를 모두 만들어 작업 공간 밖에 치워 둔다."""
+        k = 0
+        for scene in SCENES.values():
+            for name, info in scene["objects"].items():
+                if name in self.blocks:
+                    continue
+                path, (dx, dy, dz) = f"/World/{name}", info["size_m"]
+                pos, color = [PARK_XY[0] + 0.3 * k, PARK_XY[1], dz / 2], COLORS[info["color"]]
+                k += 1
+                if info["shape"] == "cube":
+                    Cube(paths=path, positions=pos, sizes=dx, colors=color)
+                elif info["shape"] == "box":
+                    Cube(paths=path, positions=pos, sizes=1.0, scales=[dx, dy, dz], colors=color)
+                elif info["shape"] == "cylinder":
+                    Cylinder(paths=path, positions=pos, radii=dx / 2, heights=dz, axes="Z", colors=color)
+                else:
+                    Sphere(paths=path, positions=pos, radii=dx / 2, colors=color)
+                body = RigidPrim(paths=path)
+                if info["shape"] == "sphere":  # 구름 저항 대신 회전 감쇠
+                    from pxr import PhysxSchema
+                    prim = stage_utils.get_current_stage().GetPrimAtPath(path)
+                    PhysxSchema.PhysxRigidBodyAPI.Apply(prim).CreateAngularDampingAttr(BALL_ANGULAR_DAMPING)
+                body.set_masses([OBJECT_MASS_KG])
+                GeomPrim(paths=path, apply_collision_apis=True)
+                self.blocks[name], self.bodies[name] = GeomPrim(paths=path), body
+                self.info[name] = {"shape": info["shape"], "size_m": list(info["size_m"]), "color": info["color"]}
+            for name, t in scene["trays"].items():
+                if name in self.trays:
+                    continue
+                path = f"/World/{name}"
+                Cube(paths=path, positions=[PARK_XY[0], PARK_XY[1] + 1.0 + 0.5 * len(self.trays), -0.5], sizes=1.0,
+                     scales=t["size"], colors=COLORS[t["color"]])
+                GeomPrim(paths=path, apply_collision_apis=True)
+                self.trays[name] = GeomPrim(paths=path)
+
+    def _scene_trays(self, scene):
+        return {TRAY["name"]: TRAY} if scene == "default" else SCENES[scene]["trays"]
 
     def step(self, n=1):
         for _ in range(n):
@@ -134,18 +180,22 @@ class IsaacSimBackend:
     def get_state(self) -> RobotState:
         tcp, yaw = self.tcp_pose()
         width = self.gripper_width()
-        objects, yaws = {}, {}
-        for n, p in self.blocks.items():
-            pos, (w, x, y, z) = (to_np(v)[0] for v in p.get_world_poses())
+        objects, yaws, info = {}, {}, {}
+        for n in self.active:
+            pos, (w, x, y, z) = (to_np(v)[0] for v in self.blocks[n].get_world_poses())
             objects[n] = [round(float(v), 4) for v in pos]
-            yaws[n] = round(fold_yaw(math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))), 1)
+            yaw = math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+            yaws[n] = round(fold_yaw_shape(self.info[n]["shape"], yaw), 1)
+            if self.scene != "default":  # 10장: 모양·크기·색과 기울기(물체 z축이 수직에서 벗어난 각도)
+                tilt = math.degrees(math.acos(max(-1.0, min(1.0, 1 - 2 * (x * x + y * y)))))
+                info[n] = dict(self.info[n]) if self.info[n]["shape"] == "sphere" else {**self.info[n], "tilt_deg": round(tilt, 1)}
         return RobotState(
             tcp_position_m=[round(float(v), 4) for v in tcp], tcp_yaw_deg=round(yaw, 1),
             gripper_width_m=round(width, 4),
             holding=franka.GRASP_MIN_WIDTH_M < width < franka.GRIPPER_MAX_WIDTH_M - 0.005,
             joint_positions_rad=[round(float(v), 4) for v in self.joints()],
             objects=objects, sim_time_s=round(self.steps * DT, 3), objects_yaw_deg=yaws,
-            obstacles={n: dict(o) for n, o in self.obstacles.items()})
+            obstacles={n: dict(o) for n, o in self.obstacles.items()}, objects_info=info)
 
     def _result(self, ok, action, message, **detail):
         return ActionResult(ok=ok, action=action, message=message, state=self.get_state(), detail=detail)
@@ -220,19 +270,31 @@ class IsaacSimBackend:
         self._set_fingers(franka.GRIPPER_MAX_WIDTH_M / 2)
         return self._result(True, "release", "그리퍼를 열었습니다", width_m=round(self.gripper_width(), 4))
 
-    def reset(self, seed=0):
-        """블록을 seed로 정한 무작위 배치에 놓고 팔을 준비 자세로 되돌린다 (03-2 실험 제어용, AI 도구 아님)."""
+    def reset(self, seed=0, scene="default"):
+        """물체를 seed로 정한 무작위 배치에 놓고 팔을 준비 자세로 되돌린다 (03-2 실험 제어용, AI 도구 아님).
+        scene: 10장의 장면 이름 (sort, tower, novel). 장면에 없는 물체와 트레이는 작업 공간 밖으로 치운다."""
         if self.obstacles:  # 06장: 이전 에피소드의 장애물을 치운다
             self.disturb("clear_obstacles")
-        for name, (x, y, yaw) in random_layout(seed).items():
+        layout = scene_layout(scene, seed)
+        self.scene, self.active = scene, list(layout)
+        for k, name in enumerate(n for n in self.bodies if n not in layout):
+            self.bodies[name].set_world_poses(positions=[[PARK_XY[0] + 0.3 * k, PARK_XY[1], self.info[name]["size_m"][2] / 2]],
+                                              orientations=[[1.0, 0.0, 0.0, 0.0]])
+            self.bodies[name].set_velocities(linear_velocities=[[0.0, 0.0, 0.0]], angular_velocities=[[0.0, 0.0, 0.0]])
+        trays = self._scene_trays(scene)
+        for k, (name, prim) in enumerate(self.trays.items()):
+            pos = trays[name]["position"] if name in trays else [PARK_XY[0], PARK_XY[1] + 1.0 + 0.5 * k, -0.5]
+            prim.set_world_poses(positions=[pos])
+        for name, (x, y, yaw) in layout.items():
             h = math.radians(yaw) / 2
-            self.bodies[name].set_world_poses(positions=[[x, y, CUBE_SIZE / 2]], orientations=[[math.cos(h), 0.0, 0.0, math.sin(h)]])
+            self.bodies[name].set_world_poses(positions=[[x, y, self.info[name]["size_m"][2] / 2]],
+                                              orientations=[[math.cos(h), 0.0, 0.0, math.sin(h)]])
             self.bodies[name].set_velocities(linear_velocities=[[0.0, 0.0, 0.0]], angular_velocities=[[0.0, 0.0, 0.0]])
         self.arm.set_dof_positions([franka.READY_JOINTS])
         self.arm.set_dof_velocities([[0.0] * 9])
         self.arm.set_dof_position_targets([franka.READY_JOINTS])
         self.step(30)
-        return self._result(True, "reset", f"seed={seed}")
+        return self._result(True, "reset", f"seed={seed} scene={scene}")
 
     def move_joints(self, q):
         """팔 관절 7개를 q [rad]로 (04-2). 관절 공간 궤적이므로 손가락 끝은 직선으로 움직이지 않는다."""
@@ -284,7 +346,7 @@ class IsaacSimBackend:
         """
         if kind == "move_object":
             name, h = kw["name"], math.radians(float(kw.get("yaw_deg", 0.0))) / 2
-            self.bodies[name].set_world_poses(positions=[[float(kw["x"]), float(kw["y"]), CUBE_SIZE / 2]],
+            self.bodies[name].set_world_poses(positions=[[float(kw["x"]), float(kw["y"]), self.info[name]["size_m"][2] / 2]],
                                               orientations=[[math.cos(h), 0.0, 0.0, math.sin(h)]])
             self.bodies[name].set_velocities(linear_velocities=[[0.0, 0.0, 0.0]], angular_velocities=[[0.0, 0.0, 0.0]])
             self.step(10)

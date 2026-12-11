@@ -68,6 +68,9 @@ def compact_state(s: dict, fixed: dict | None = None) -> dict:
             objects[n]["bbox_min_m"], objects[n]["bbox_max_m"] = box["min_m"], box["max_m"]
             if box.get("grasp_hint"):
                 objects[n]["grasp_hint"] = box["grasp_hint"]
+    for n, info in (s.get("objects_info") or {}).items():  # 10장: 모양·크기·색·기울기
+        if n in objects:
+            objects[n].update(info)
     objects.update(fixed or {})
     return {"tcp_position_m": s["tcp_position_m"], "tcp_yaw_deg": s["tcp_yaw_deg"],
             "gripper_width_m": s["gripper_width_m"], "holding": s["holding"],

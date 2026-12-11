@@ -1,4 +1,4 @@
-"""실습 영상 녹화 (lab03-4, lab05-4, lab06-5, lab07-4, lab09-2).
+"""실습 영상 녹화 (lab03-4, lab05-4, lab06-5, lab07-4, lab09-2, lab10-1~3).
 
 녹화 모드로 띄운 Robot API 서버(RECORD=1 ./run.sh robot_server.py)에 대고 실행합니다.
 모델 응답은 책에 실린 기록을 재생하고(--mode replay, API 비용 0), 로봇은 Isaac Sim에서 실제로 움직입니다.
@@ -9,6 +9,9 @@
     python tools/record_lab.py lab03-4      # Code as Policy: 쌓기(stack seed 0) → 한 줄 세우기(line seed 0, 실패 사례)
     python tools/record_lab.py lab05-4      # 트레이 seed 1: 조건 A(로봇 이름만) → 조건 F(+경험 교훈)
     python tools/record_lab.py lab07-4      # 작업 흐름 ep21(moved, 노랑, seed 41): static → accumulating(경험 21건)
+    python tools/record_lab.py lab10-1      # 조합 규칙 seed 2: 규칙 프로그램 → Agentic
+    python tools/record_lab.py lab10-2      # 크기 순 쌓기 drop seed 1: Direct → Agentic
+    python tools/record_lab.py lab10-3      # 공을 트레이에 seed 4: Direct → Agentic
 그다음 서버의 ch02/out/frames를 가져와 tools/make_video.py로 영상을 만듭니다.
 """
 from __future__ import annotations
@@ -50,7 +53,43 @@ LABS = {
     "lab09-2": {"log": "ch09/replay/lab09-2.jsonl", "criteria": "tray",
                 "episodes": [("direct", "drop", 30, "lab09/tray/direct/drop/seed30"),
                              ("agentic", "drop", 30, "lab09/tray/agentic/drop/seed30")]},
+    "lab10-1": {"log": "ch10/replay/lab10-1.jsonl", "criteria": None,
+                "episodes": [("ch10", ("sort", "combo", "traditional", "normal"), 2, None),
+                             ("ch10", ("sort", "combo", "agentic", "normal"), 2, None)]},
+    "lab10-2": {"log": "ch10/replay/lab10-2.jsonl", "criteria": None,
+                "episodes": [("ch10", ("tower", "tower", "direct", "drop"), 1, None),
+                             ("ch10", ("tower", "tower", "agentic", "drop"), 1, None)]},
+    "lab10-3": {"log": "ch10/replay/lab10-3.jsonl", "criteria": None,
+                "episodes": [("ch10", ("zeroshot", "ball", "direct", "normal"), 4, None),
+                             ("ch10", ("zeroshot", "ball", "agentic", "normal"), 4, None)]},
 }
+
+
+def run_ch10_episode(backend, robot, model, project, task, method, scenario, seed, clock):
+    """10장 프로젝트 에피소드 하나 (ch10/projects.py와 같은 코드, 같은 replay key)."""
+    from ch10.projects import PROJECTS, run_episode, task_text
+    scene, *_, max_calls = PROJECTS[project]
+    backend.reset(seed=seed, scene=scene)
+    label = {"traditional": "규칙 프로그램", "direct": "Direct", "agentic": "Agentic"}[method]
+    extra = {"drop": " · 교란: 옮기던 블록을 떨어뜨림", "normal": ""}[scenario]
+    nar = Narrator(backend, f"{label} · {task_text(project, task)}{extra} · seed {seed}")
+    backend.narrator = nar
+    intro = {"traditional": "사람이 짠 규칙 함수로 트레이를 고른다 (AI 호출 0)",
+             "direct": "모델을 한 번 불러 행동 목록 전체를 받고 끝까지 실행",
+             "agentic": "도구를 하나씩 부르며 결과를 확인 (Safety Guard 통과 필요)"}[method]
+    nar.show(f"지시: {task_text(project, task)}", intro, hold_s=2.5)
+
+    def on_trad(name, info, tray):
+        nar.show(f"{name} ({info['color']} {info['shape']}) → {tray}", "규칙 함수가 고른 트레이 (AI 호출 0)")
+
+    m = DirectModel(model, nar) if method == "direct" else model
+    rec = run_episode(project, task, method, scenario, seed, robot, backend, m, max_calls, clock,
+                      on_call=nar.on_call, on_traditional=on_trad)
+    nar.show("결과: " + ("성공" if rec["success"] else "실패") + f" · {rec['judge_note']}"[:70],
+             "판정은 끝난 뒤 시뮬레이터 상태로만 함", hold_s=3.0)
+    backend.narrator = None
+    return {k: rec.get(k) for k in ("success", "judge_note", "model_calls", "input_tokens", "actions",
+                                    "guard_rejections", "disturbance")}
 
 
 def args_text(name, a):
@@ -254,6 +293,13 @@ def main():
     instructions = build(CONDITIONS["E"], extra) if extra else build(CONDITIONS["E"])
 
     for policy, scenario, seed, key in spec["episodes"]:
+        if policy == "ch10":  # ("ch10", (프로젝트, 작업, 방식, 시나리오), seed, None)
+            t0 = time.perf_counter()
+            rec = run_ch10_episode(backend, robot, model, *scenario, seed, clock)
+            print(json.dumps({"lab": args.lab, "case": list(scenario), "seed": seed, **rec,
+                              "wall_s": round(time.perf_counter() - t0, 1)}, ensure_ascii=False), flush=True)
+            backend.home()
+            continue
         if policy in ("ablation", "stream07"):
             t0 = time.perf_counter()
             if policy == "ablation":

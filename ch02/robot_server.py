@@ -91,12 +91,16 @@ class Recorder:
                 return
             Image.fromarray(to_np(data)[..., :3].astype(np.uint8)).save(f"{FRAMES}/{tag}_{self.frame:04d}.png")
         tcp, _ = backend.tcp_pose()
-        red_z = float(to_np(backend.blocks["red_block"].get_world_poses()[0])[0][2])
+        # 지켜볼 물체 높이: 기본 장면은 빨간 블록, 10장 장면은 손가락 끝에 가장 가까운 물체
+        watch = "red_block" if "red_block" in backend.active else min(
+            backend.active, key=lambda n: float(np.linalg.norm(to_np(backend.blocks[n].get_world_poses()[0])[0] - tcp)))
+        watch_z = float(to_np(backend.blocks[watch].get_world_poses()[0])[0][2])
+        label = "빨간 블록 높이" if watch == "red_block" else f"{watch} 높이"
         line = {"frame": self.frame, "sim_time_s": round(backend.steps / 60.0, 3), "phase": self.command[0],
                 "decision": list(self.command),
                 "rows": [["손가락 끝 위치", "({:.3f}, {:.3f}, {:.3f})".format(*tcp)],
                          ["그리퍼 간격", f"{backend.gripper_width() * 100:.2f} cm"],
-                         ["빨간 블록 높이", f"{red_z * 100:.2f} cm"],
+                         [label, f"{watch_z * 100:.2f} cm"],
                          ["API 호출", f"{self.calls}회"]]}
         if self.ai:
             line["rows"][-1] = ["API / AI 호출", f"{self.calls}회 / {self.ai.get('ai_calls', 0)}회"]

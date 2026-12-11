@@ -12,7 +12,7 @@ from robots import franka
 from robots.kinematics import down_pose, fk, ik
 from robots.interface import ActionResult, RobotState
 
-from .scene_spec import BLOCKS, CUBE_SIZE, TRAY, fold_yaw, random_layout
+from .scene_spec import BLOCKS, CUBE_SIZE, SCENES, TRAY, fold_yaw_shape, scene_layout
 
 GRASP_RADIUS_M = 0.015
 HOME_TCP = [0.4632, 0.0053, 0.3836]  # Isaac Sim 준비 자세에서 잰 손가락 끝 위치
@@ -31,13 +31,20 @@ class FakeBackend:
         self.t = 0.0
         self.q = list(franka.READY_JOINTS)  # 관절 각도: move_to는 IK로, move_joints는 그대로 갱신
         self.obstacles = {}  # 06장: 장애물은 상태에만 나타난다. 가짜 로봇은 충돌을 계산하지 않는다
+        self.scene = "default"  # 10장: 장면마다 물체의 모양·크기와 트레이가 다르다
+        self.info = {n: {"shape": "cube", "size_m": [CUBE_SIZE] * 3} for n in BLOCKS}
+        self.trays = {TRAY["name"]: TRAY}
+        self.grip_dz = 0.0  # 잡은 물체 중심이 손가락 끝보다 얼마나 아래에 있는가 (10장)
 
     def get_state(self) -> RobotState:
         return RobotState(tcp_position_m=[round(v, 4) for v in self.tcp], tcp_yaw_deg=self.yaw,
                           gripper_width_m=self.width, holding=self.held is not None,
                           joint_positions_rad=[round(v, 4) for v in self.q],
                           objects=copy.deepcopy(self.objects), sim_time_s=round(self.t, 3),
-                          objects_yaw_deg=dict(self.yaws), obstacles=copy.deepcopy(self.obstacles))
+                          objects_yaw_deg=dict(self.yaws), obstacles=copy.deepcopy(self.obstacles),
+                          objects_info={} if self.scene == "default" else
+                          {n: copy.deepcopy(i) if i["shape"] == "sphere" else {**copy.deepcopy(i), "tilt_deg": 0.0}
+                           for n, i in self.info.items()})
 
     def _result(self, ok, action, message="", **detail):
         return ActionResult(ok=ok, action=action, message=message, state=self.get_state(), detail=detail)
@@ -61,16 +68,23 @@ class FakeBackend:
         self.tcp, self.yaw = list(xyz), yaw_deg
         x, y, z = xyz
         if self.held:
-            self.yaws[self.held] = fold_yaw(self.yaws[self.held] + yaw_deg - self.yaw_at_grasp)
+            shape = self.info[self.held]["shape"]
+            self.yaws[self.held] = fold_yaw_shape(shape, self.yaws[self.held] + yaw_deg - self.yaw_at_grasp)
             self.yaw_at_grasp = yaw_deg
-            self.objects[self.held] = [x, y, z]
+            self.objects[self.held] = [x, y, z + self.grip_dz]
         self.t += 1.0
 
     def grasp(self):
         self.t += 1.0
         for name, p in self.objects.items():
-            if sum((a - b) ** 2 for a, b in zip(p, self.tcp)) ** 0.5 < GRASP_RADIUS_M:
-                self.held, self.width = name, CUBE_SIZE
+            if self.scene == "default":
+                inside = sum((a - b) ** 2 for a, b in zip(p, self.tcp)) ** 0.5 < GRASP_RADIUS_M
+            else:  # 10장: 수평으로 1.5cm 안, 높이는 물체 옆면 범위 안이면 잡힌다
+                h = self.info[name]["size_m"][2] / 2
+                inside = math.dist(p[:2], self.tcp[:2]) < GRASP_RADIUS_M and p[2] - h <= self.tcp[2] <= p[2] + h
+            if inside:
+                self.held, self.width = name, min(self.info[name]["size_m"][:2])
+                self.grip_dz = 0.0 if self.scene == "default" else p[2] - self.tcp[2]
                 self.yaw_at_grasp = self.yaw
                 return self._result(True, "grasp", f"{name}을(를) 잡았습니다")
         self.width = 0.0
@@ -80,21 +94,30 @@ class FakeBackend:
         self.t += 1.0
         if self.held:  # 놓은 물체는 바로 아래 바닥·트레이·다른 블록 위로 떨어진다고 본다
             p = self.objects[self.held]
-            tx, ty, tz = TRAY["position"]
-            on_tray = abs(p[0] - tx) <= TRAY["size"][0] / 2 and abs(p[1] - ty) <= TRAY["size"][1] / 2
-            floor = tz + TRAY["size"][2] / 2 if on_tray else 0.0
+            floor = 0.0
+            for t in self.trays.values():
+                tx, ty, tz = t["position"]
+                if abs(p[0] - tx) <= t["size"][0] / 2 and abs(p[1] - ty) <= t["size"][1] / 2:
+                    floor = max(floor, tz + t["size"][2] / 2)
+            half = self.info[self.held]["size_m"][2] / 2
             for name, q in self.objects.items():  # 아래에 다른 블록이 있으면 그 위에 쌓인다 (03-4)
-                if name != self.held and abs(q[0] - p[0]) < CUBE_SIZE / 2 and abs(q[1] - p[1]) < CUBE_SIZE / 2                         and q[2] < p[2]:
-                    floor = max(floor, q[2] + CUBE_SIZE / 2)
-            self.objects[self.held] = [p[0], p[1], round(floor + CUBE_SIZE / 2, 4)]
+                qs = self.info[name]["size_m"]
+                if name != self.held and abs(q[0] - p[0]) < qs[0] / 2 and abs(q[1] - p[1]) < qs[1] / 2 and q[2] < p[2]:
+                    floor = max(floor, q[2] + qs[2] / 2)
+            self.objects[self.held] = [p[0], p[1], round(floor + half, 4)]
         self.held, self.width = None, franka.GRIPPER_MAX_WIDTH_M
         return self._result(True, "release", "그리퍼를 열었습니다")
 
-    def reset(self, seed=0):
-        """블록을 seed로 정한 무작위 배치에 놓고 준비 자세로 (03-2). 실험 제어용이며 AI 도구는 아니다."""
+    def reset(self, seed=0, scene="default"):
+        """물체를 seed로 정한 무작위 배치에 놓고 준비 자세로 (03-2). 실험 제어용이며 AI 도구는 아니다.
+        scene: 10장의 장면 이름 (sort, tower, novel)."""
         self.__init__()
-        for name, (x, y, yaw) in random_layout(seed).items():
-            self.objects[name], self.yaws[name] = [x, y, CUBE_SIZE / 2], yaw
+        if scene != "default":
+            self.scene, self.objects, self.yaws = scene, {}, {}
+            self.info = {n: dict(i) for n, i in SCENES[scene]["objects"].items()}
+            self.trays = SCENES[scene]["trays"]
+        for name, (x, y, yaw) in scene_layout(scene, seed).items():
+            self.objects[name], self.yaws[name] = [x, y, self.info[name]["size_m"][2] / 2], yaw
         return self._result(True, "reset", f"seed={seed}")
 
     def disturb(self, kind, **kw):
@@ -104,8 +127,8 @@ class FakeBackend:
             name = kw["name"]
             if self.held == name:
                 self.held, self.width = None, franka.GRIPPER_MAX_WIDTH_M
-            self.objects[name] = [float(kw["x"]), float(kw["y"]), CUBE_SIZE / 2]
-            self.yaws[name] = fold_yaw(float(kw.get("yaw_deg", 0.0)))
+            self.objects[name] = [float(kw["x"]), float(kw["y"]), self.info[name]["size_m"][2] / 2]
+            self.yaws[name] = fold_yaw_shape(self.info[name]["shape"], float(kw.get("yaw_deg", 0.0)))
         elif kind == "drop":
             self.release()
         elif kind == "add_obstacle":
