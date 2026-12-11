@@ -1,4 +1,4 @@
-"""실습 영상 녹화 (lab03-4, lab05-4, lab06-5, lab07-4, lab09-2, lab10-1~3).
+"""실습 영상 녹화 (lab03-4, lab05-4, lab06-5, lab07-4, lab09-2~5, lab10-1~3).
 
 녹화 모드로 띄운 Robot API 서버(RECORD=1 ./run.sh robot_server.py)에 대고 실행합니다.
 모델 응답은 책에 실린 기록을 재생하고(--mode replay, API 비용 0), 로봇은 Isaac Sim에서 실제로 움직입니다.
@@ -6,6 +6,9 @@
 
     python tools/record_lab.py lab06-5      # Agentic: 벽 출현(obstacle seed 0) → 블록 떨어뜨림(drop seed 0)
     python tools/record_lab.py lab09-2      # drop seed 30: Direct → Agentic
+    python tools/record_lab.py lab09-3      # drop: Qwen3.8-27B(seed 30) → gpt-5.6-luna(seed 32) → Qwen3.5-9B(seed 31)
+    python tools/record_lab.py lab09-4      # drop seed 30: Skill 재사용 → 도구 결과 요약(history window 3)
+    python tools/record_lab.py lab09-5      # 쌓기(stack) seed 30: Agentic → Skill-based
     python tools/record_lab.py lab03-4      # Code as Policy: 쌓기(stack seed 0) → 한 줄 세우기(line seed 0, 실패 사례)
     python tools/record_lab.py lab05-4      # 트레이 seed 1: 조건 A(로봇 이름만) → 조건 F(+경험 교훈)
     python tools/record_lab.py lab07-4      # 작업 흐름 ep21(moved, 노랑, seed 41): static → accumulating(경험 21건)
@@ -53,6 +56,25 @@ LABS = {
     "lab09-2": {"log": "ch09/replay/lab09-2.jsonl", "criteria": "tray",
                 "episodes": [("direct", "drop", 30, "lab09/tray/direct/drop/seed30"),
                              ("agentic", "drop", 30, "lab09/tray/agentic/drop/seed30")]},
+    # 09-3~09-5: ("ch09", {방식·과제·시나리오·기록 파일·모델 ...}, seed, None). compare_all.py와 같은 replay key
+    "lab09-3": {"log": None, "criteria": None,
+                "episodes": [("ch09", {"method": "agentic", "task": "tray", "scenario": "drop", "model": "Qwen/Qwen3.8-27B-FP8",
+                                       "log": "ch09/replay/lab09-3_27b.jsonl", "label": "Qwen3.8-27B-FP8 (로컬)"}, 30, None),
+                             ("ch09", {"method": "agentic", "task": "tray", "scenario": "drop", "model": "gpt-5.6-luna",
+                                       "log": "ch09/replay/lab09-3.jsonl", "label": "gpt-5.6-luna"}, 32, None),
+                             ("ch09", {"method": "agentic", "task": "tray", "scenario": "drop", "model": "Qwen/Qwen3.5-9B",
+                                       "log": "ch09/replay/lab09-3_9b.jsonl", "label": "Qwen3.5-9B FP8 (로컬)"}, 31, None)]},
+    "lab09-4": {"log": None, "criteria": None,
+                "episodes": [("ch09", {"method": "skill", "task": "tray", "scenario": "drop", "model": "gpt-6.2-astra",
+                                       "log": "ch09/replay/lab09-2.jsonl", "label": "① Skill 재사용"}, 30, None),
+                             ("ch09", {"method": "agentic", "task": "tray", "scenario": "drop", "model": "gpt-6.2-astra",
+                                       "log": "ch09/replay/lab09-4_window.jsonl", "history_window": 3,
+                                       "label": "② 오래된 도구 결과 요약 (최근 3개만 원문)"}, 30, None)]},
+    "lab09-5": {"log": None, "criteria": None,
+                "episodes": [("ch09", {"method": "agentic", "task": "stack", "scenario": "normal", "model": "gpt-6.2-astra",
+                                       "log": "ch09/replay/lab09-5.jsonl", "label": "Agentic"}, 30, None),
+                             ("ch09", {"method": "skill", "task": "stack", "scenario": "normal", "model": "gpt-6.2-astra",
+                                       "log": "ch09/replay/lab09-5.jsonl", "label": "Skill-based (트레이용 Skill을 쌓기에 재사용)"}, 30, None)]},
     "lab10-1": {"log": "ch10/replay/lab10-1.jsonl", "criteria": None,
                 "episodes": [("ch10", ("sort", "combo", "traditional", "normal"), 2, None),
                              ("ch10", ("sort", "combo", "agentic", "normal"), 2, None)]},
@@ -92,11 +114,52 @@ def run_ch10_episode(backend, robot, model, project, task, method, scenario, see
                                     "guard_rejections", "disturbance")}
 
 
+def run_ch09_episode(backend, robot, ep, seed, clock, max_calls, mode):
+    """09장 에피소드 하나 (ch09/compare_all.py와 같은 코드, 같은 replay key). 모델과 기록 파일은 에피소드마다 다르다."""
+    from ch09.compare_all import TASKS, judge
+    method, task, scenario = ep["method"], ep["task"], ep["scenario"]
+    model = ReplayAdapter(None, ROOT / ep["log"], mode="replay", model=ep["model"])
+    instructions = build(CONDITIONS["E"], {"task_criteria": CRITERIA[task]})
+    key = f"lab09/{task}/{method}/{scenario}/seed{seed}"
+    backend.reset(seed=seed)
+    start = backend.get_state()
+    nar = Narrator(backend, f"{ep['label']} · {method} · {scenario} ({SCENARIO_KO[scenario]}) · seed {seed}")
+    backend.narrator = nar
+    intro = {"direct": "모델을 한 번 불러 행동 목록 전체를 받고 끝까지 실행",
+             "agentic": "도구를 하나씩 부르며 결과를 확인 (Safety Guard 통과 필요)",
+             "skill": "Agentic + 검증된 Skill(run_skill) 도구"}[method]
+    nar.show(f"과제: {TASKS[task]} · 모델 {ep['model'].split('/')[-1]}", intro, hold_s=2.5)
+    if method == "direct":
+        rec = run_direct(robot, backend, DirectModel(model, nar), scenario, seed, instructions + "\n" + CHUNK_ACTIONS,
+                         key=key, task=TASKS[task])
+    else:
+        instr, tools, runner = instructions, [], None
+        if method == "skill":
+            from harness.skill_registry import SkillRegistry
+            registry = SkillRegistry(str(ROOT / "ch07" / "skills" / "http"))
+            runner = registry.runner(robot, backend)
+            tools = [runner.tool()]
+            instr = instructions + "\n" + registry.describe()
+        rec = run_agentic(robot, backend, model, scenario, seed, instr, max_calls, clock, task=TASKS[task], key=key,
+                          extra_tools=tools, on_runner=runner, history_window=ep.get("history_window"),
+                          on_call=nar.on_call)
+    end = backend.get_state()
+    ok, note = judge(task, asdict(start), asdict(end))
+    nar.show("결과: " + ("성공" if ok else "실패") + f" · {note}"[:70], "판정은 끝난 뒤 시뮬레이터 상태로만 함", hold_s=3.0)
+    backend.narrator = None
+    return {"success": ok, "judge_note": note, "model_calls": rec["model_calls"], "input_tokens": rec["input_tokens"],
+            "actions": rec.get("primitive_actions", rec.get("actions")), "guard_rejections": rec["guard_rejections"],
+            "disturbance": rec.get("disturbance")}
+
+
 def args_text(name, a):
     if name in ("move_to", "check_move"):
         return f"{name}(x={a.get('x', 0):.3f}, y={a.get('y', 0):.3f}, z={a.get('z', 0):.3f}, yaw={a.get('yaw_deg', 0):g})"
     if name == "finish":
         return f"finish(success={a.get('success')})"
+    if name == "run_skill":  # 07-2 Skill: 이름과 대상 물체
+        rest = ", ".join(f"{k}={v}" for k, v in a.items() if k != "name")
+        return f"run_skill({a.get('name')}{', ' + rest if rest else ''})"[:90]
     return f"{name}()"
 
 
@@ -122,7 +185,7 @@ class Narrator:
             self.tokens_in += resp.input_tokens or 0
             self.last = {"latency_s": resp.latency_s}
         if out is None:  # 도구 실행 전: 모델이 고른 도구를 표시
-            moving = name in ("move_to", "grasp", "release")
+            moving = name in ("move_to", "grasp", "release", "run_skill")
             self.show(args_text(name, args), f"AI 호출 {k + 1}: 직전 결과를 보고 다음 도구를 고름",
                       hold_s=0.0 if moving else 0.8)
             return
@@ -283,7 +346,8 @@ def main():
     spec = LABS[args.lab]
     load_dotenv(ROOT / ".env")
     inner = OpenAIAdapter() if args.mode == "auto" else None
-    model = ReplayAdapter(inner, ROOT / spec["log"], mode=args.mode, model=None if inner else "gpt-6.2-astra")
+    model = (ReplayAdapter(inner, ROOT / spec["log"], mode=args.mode, model=None if inner else "gpt-6.2-astra")
+             if spec["log"] else None)  # 09-3~09-5는 에피소드마다 모델·기록 파일을 따로 연다
     backend = RecordingBackend(make_backend(args.backend, args.url))
     if args.backend == "http":
         backend.configure(idle_physics=True)
@@ -293,6 +357,13 @@ def main():
     instructions = build(CONDITIONS["E"], extra) if extra else build(CONDITIONS["E"])
 
     for policy, scenario, seed, key in spec["episodes"]:
+        if policy == "ch09":
+            t0 = time.perf_counter()
+            rec = run_ch09_episode(backend, robot, scenario, seed, clock, args.max_calls, args.mode)
+            print(json.dumps({"lab": args.lab, "case": {k: v for k, v in scenario.items() if k != "label"}, "seed": seed,
+                              **rec, "wall_s": round(time.perf_counter() - t0, 1)}, ensure_ascii=False), flush=True)
+            backend.home()
+            continue
         if policy == "ch10":  # ("ch10", (프로젝트, 작업, 방식, 시나리오), seed, None)
             t0 = time.perf_counter()
             rec = run_ch10_episode(backend, robot, model, *scenario, seed, clock)
