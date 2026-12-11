@@ -170,6 +170,7 @@ class Narrator:
         self.backend, self.title = backend, title
         self.ai_calls, self.tokens_in = 0, 0
         self.last = {}
+        self.skill_note = None  # Skill 실행 중이면 그 안의 로봇 명령에 붙일 설명
 
     def show(self, call_text, understanding, hold_s=0.0, **extra):
         info = {"instruction": self.title, "call_text": call_text, "understanding": understanding,
@@ -185,9 +186,18 @@ class Narrator:
             self.tokens_in += resp.input_tokens or 0
             self.last = {"latency_s": resp.latency_s}
         if out is None:  # 도구 실행 전: 모델이 고른 도구를 표시
-            moving = name in ("move_to", "grasp", "release", "run_skill")
+            if name == "run_skill":  # Skill 안의 로봇 명령은 모델이 아니라 Skill 코드가 낸다
+                self.show(args_text(name, args), f"AI 호출 {k + 1}: 검증된 Skill 하나를 부름", hold_s=1.5)
+                self.skill_note = "Skill 코드가 직접 낸 로봇 명령 (이 동안 모델 호출 없음)"
+                self.show("Skill 실행 시작", self.skill_note)
+                return
+            moving = name in ("move_to", "grasp", "release")
             self.show(args_text(name, args), f"AI 호출 {k + 1}: 직전 결과를 보고 다음 도구를 고름",
                       hold_s=0.0 if moving else 0.8)
+            return
+        if name == "run_skill":
+            self.skill_note = None
+            self.show(f"Skill 종료: ok={out.get('ok')}", (out.get("message") or "")[:80], hold_s=1.5)
             return
         if out.get("rejected_by_safety_guard"):
             v = "; ".join(x.get("message", "") for x in out.get("violations", []))
@@ -209,6 +219,8 @@ class RecordingBackend:
         r = self._inner.disturb(kind, **kw)
         if self.narrator:
             self.narrator.show(DISTURB_KO.get(kind, kind), "모델은 이 교란을 미리 알지 못함", hold_s=1.5)
+            if self.narrator.skill_note:  # Skill 실행 중의 교란: 이어지는 복구 동작은 Skill 코드가 한다
+                self.narrator.show("Skill이 상태를 다시 읽고 처리", self.narrator.skill_note)
         return r
 
 
