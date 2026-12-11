@@ -166,7 +166,7 @@ def run_ch07_episode(backend, robot, model, cond, obj, scenario, seed, clock, ma
     from harness.skill_registry import SkillRegistry
     memory = MemoryManager(str(ROOT / "ch07" / "memory" / "experiences.jsonl")) if cond != "agentic" else None
     registry = SkillRegistry(str(ROOT / "ch07" / "skills" / "http")) if cond in ("skill", "hybrid") else None
-    nar = Narrator(backend, f"{CH07_KO.get(cond, cond)} · {scenario} ({SCENARIO_KO[scenario]}) · seed {seed}")
+    nar = Narrator(backend, f"{CH07_KO.get(cond, cond)} · {scenario} ({SCENARIO_KO[scenario]}) · seed {seed}", watch=obj)
     backend.narrator = nar
     backend.reset(seed=seed)
     intro = {"agentic": "6장 Agentic 그대로: 경험·Skill 정보 없음",
@@ -233,8 +233,9 @@ def args_text(name, a):
 class Narrator:
     """에피소드 하나 동안 annotate로 영상 표시를 채운다."""
 
-    def __init__(self, backend, title):
+    def __init__(self, backend, title, watch=None):
         self.backend, self.title = backend, title
+        self.watch = watch  # 영상 Metrics에 높이를 표시할 물체 (None이면 서버 기본값)
         self.ai_calls, self.tokens_in = 0, 0
         self.last = {}
         self.skill_note = None  # Skill 실행 중이면 그 안의 로봇 명령에 붙일 설명
@@ -244,6 +245,8 @@ class Narrator:
                 "ai_calls": self.ai_calls, "tokens": f"누적 {self.tokens_in:,}", **self.last, **extra}
         if hold_s:
             info["hold_s"] = hold_s
+        if self.watch:
+            info["watch"] = self.watch
         if hasattr(self.backend, "annotate"):  # 가짜 로봇(--backend fake)으로 미리 확인할 때는 표시 없음
             self.backend.annotate(**info)
 

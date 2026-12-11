@@ -45,6 +45,9 @@ def look_at_wxyz(eye, target, up=(0.0, 0.0, 1.0)):
     return np.array([w, x, y, z])
 
 
+BLOCK_KO = {"red_block": "빨간 블록", "green_block": "초록 블록", "yellow_block": "노란 블록"}  # 영상 Metrics 표시용
+
+
 class Recorder:
     """명령을 실행하는 동안 2스텝(30fps)마다 두 카메라 영상과 수치를 저장한다."""
 
@@ -91,11 +94,14 @@ class Recorder:
                 return
             Image.fromarray(to_np(data)[..., :3].astype(np.uint8)).save(f"{FRAMES}/{tag}_{self.frame:04d}.png")
         tcp, _ = backend.tcp_pose()
-        # 지켜볼 물체 높이: 기본 장면은 빨간 블록, 10장 장면은 손가락 끝에 가장 가까운 물체
-        watch = "red_block" if "red_block" in backend.active else min(
-            backend.active, key=lambda n: float(np.linalg.norm(to_np(backend.blocks[n].get_world_poses()[0])[0] - tcp)))
+        # 지켜볼 물체 높이: annotate로 지정한 물체(07-3 초록 블록 등), 없으면 기본 장면은 빨간 블록,
+        # 10장 장면은 손가락 끝에 가장 가까운 물체
+        watch = (self.ai or {}).get("watch")
+        if watch not in backend.active:
+            watch = "red_block" if "red_block" in backend.active else min(
+                backend.active, key=lambda n: float(np.linalg.norm(to_np(backend.blocks[n].get_world_poses()[0])[0] - tcp)))
         watch_z = float(to_np(backend.blocks[watch].get_world_poses()[0])[0][2])
-        label = "빨간 블록 높이" if watch == "red_block" else f"{watch} 높이"
+        label = BLOCK_KO.get(watch, watch) + " 높이"
         line = {"frame": self.frame, "sim_time_s": round(backend.steps / 60.0, 3), "phase": self.command[0],
                 "decision": list(self.command),
                 "rows": [["손가락 끝 위치", "({:.3f}, {:.3f}, {:.3f})".format(*tcp)],
