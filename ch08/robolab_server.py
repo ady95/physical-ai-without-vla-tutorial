@@ -29,6 +29,8 @@ parser.add_argument("--port", type=int, default=8810)
 parser.add_argument("--instruction-type", default="default", choices=["default", "vague", "specific"])
 parser.add_argument("--context", default="full", choices=["full", "bbox", "center"],
                     help="모델에 넘길 물체 정보 (08-5): full=경계 상자+grasp_hint, bbox=경계 상자만, center=위치·yaw만")
+parser.add_argument("--record", default=None,
+                    help="영상 녹화: 이 경로(.mp4)에 RoboLab 카메라 3대를 이어 붙인 영상을 제어 스텝마다 한 장씩 저장")
 AppLauncher.add_app_launcher_args(parser)
 args, _ = parser.parse_known_args()
 args.enable_cameras = True  # RoboLab 장면 설정이 카메라를 포함한다
@@ -97,6 +99,10 @@ class RoboLabBackend:
         self.offinv = [EEF_OFFSET_ROT[0], -EEF_OFFSET_ROT[1], -EEF_OFFSET_ROT[2], -EEF_OFFSET_ROT[3]]
         self.stage = omni.usd.get_context().get_stage()
         self.max_steps = int(self.env.max_episode_length)
+        self.video = None
+        if args.record:  # RoboLab 평가 스크립트의 sensor 영상과 같은 방식 (카메라 3대 가로 연결, 0.5배 크기)
+            from robolab.core.utils.video_utils import VideoWriter
+            self.video = VideoWriter(args.record, 15)
         self.hz = 1.0 / (self.cfg.sim.dt * self.cfg.decimation)
         self._reset()
 
@@ -152,8 +158,11 @@ class RoboLabBackend:
         act[0, :3] = torch.tensor([tcp[0], tcp[1], tcp[2] + TCP_OFFSET_M])
         act[0, 3:7] = torch.tensor(qmul(q, self.offinv))
         act[0, 7] = gripper
-        _, _, term, trunc, _ = self.env.step(act)
+        obs, _, term, trunc, _ = self.env.step(act)
         self.steps += 1
+        if self.video is not None:
+            from robolab.core.observations.observation_utils import unpack_image_obs
+            self.video.write(unpack_image_obs(obs, scale=0.5).get("combined_image"))
         if bool(term[0]):
             self.success = True
         elif bool(trunc[0]) or self.steps >= self.max_steps:
@@ -325,4 +334,6 @@ if __name__ == "__main__":
     print(f"TASK {args.task} seed={args.seed} instruction={backend.instruction!r} max_steps={backend.max_steps} hz={backend.hz:.1f} context={args.context}",
           flush=True)
     serve(backend, port=args.port)
+    if backend.video is not None:
+        backend.video.release()
     app.close()

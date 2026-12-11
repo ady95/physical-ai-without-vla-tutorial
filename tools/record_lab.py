@@ -1,4 +1,4 @@
-"""실습 영상 녹화 (lab03-4, lab06-5, lab09-2).
+"""실습 영상 녹화 (lab03-4, lab05-4, lab06-5, lab07-4, lab09-2).
 
 녹화 모드로 띄운 Robot API 서버(RECORD=1 ./run.sh robot_server.py)에 대고 실행합니다.
 모델 응답은 책에 실린 기록을 재생하고(--mode replay, API 비용 0), 로봇은 Isaac Sim에서 실제로 움직입니다.
@@ -7,6 +7,8 @@
     python tools/record_lab.py lab06-5      # Agentic: 벽 출현(obstacle seed 0) → 블록 떨어뜨림(drop seed 0)
     python tools/record_lab.py lab09-2      # drop seed 30: Direct → Agentic
     python tools/record_lab.py lab03-4      # Code as Policy: 쌓기(stack seed 0) → 한 줄 세우기(line seed 0, 실패 사례)
+    python tools/record_lab.py lab05-4      # 트레이 seed 1: 조건 A(로봇 이름만) → 조건 F(+경험 교훈)
+    python tools/record_lab.py lab07-4      # 작업 흐름 ep21(moved, 노랑, seed 41): static → accumulating(경험 21건)
 그다음 서버의 ch02/out/frames를 가져와 tools/make_video.py로 영상을 만듭니다.
 """
 from __future__ import annotations
@@ -39,6 +41,10 @@ DISTURB_KO = {"drop": "교란: 그리퍼가 열려 블록이 떨어짐 (실험�
 LABS = {
     "lab03-4": {"log": "ch03/replay/lab03-4.jsonl", "criteria": None,
                 "episodes": [("cap", "stack", 0, None), ("cap", "line", 0, None)]},
+    "lab05-4": {"log": "ch05/replay/lab05-4.jsonl", "criteria": None,
+                "episodes": [("ablation", "A", 1, None), ("ablation", "F", 1, None)]},
+    "lab07-4": {"log": "ch07/replay/lab07-4.jsonl", "criteria": None,
+                "episodes": [("stream07", "static", 21, None), ("stream07", "accumulating", 21, None)]},
     "lab06-5": {"log": "ch06/replay/lab06.jsonl", "criteria": None,
                 "episodes": [("agentic", "obstacle", 0, None), ("agentic", "drop", 0, None)]},
     "lab09-2": {"log": "ch09/replay/lab09-2.jsonl", "criteria": "tray",
@@ -68,7 +74,8 @@ class Narrator:
                 "ai_calls": self.ai_calls, "tokens": f"누적 {self.tokens_in:,}", **self.last, **extra}
         if hold_s:
             info["hold_s"] = hold_s
-        self.backend.annotate(**info)
+        if hasattr(self.backend, "annotate"):  # 가짜 로봇(--backend fake)으로 미리 확인할 때는 표시 없음
+            self.backend.annotate(**info)
 
     def on_call(self, k, name, args, resp, out):  # AgentLoop.on_call
         if self.ai_calls != k + 1:  # 이 AI 호출을 처음 보면 호출 수·토큰을 더한다 (finish는 실행 전 단계가 없다)
@@ -144,11 +151,93 @@ def run_cap_episode(backend, model, task_id, seed, url):
             "input_tokens": res.input_tokens}
 
 
+def run_ablation_episode(backend, robot, model, cond, seed):
+    """05-4와 같은 순서: 조건별 지시문 + 상태 → EE Action Chunk 한 번 → 끝까지 실행. 트레이 과제."""
+    from pydantic import BaseModel  # noqa: F401
+    from ch04.direct_policy import ChunkOut, execute
+    from ch05.ablation import ACTIONS, TASK as TRAY_TASK, Lessons, state_text
+    from harness.context_manager import approx_tokens
+    from models import ModelRequest
+    extra = {}
+    if cond == "F":  # 교훈은 05-4 실측 때 요약한 것을 재생한다 (replay_key가 같으면 같은 응답)
+        les = model.generate(ModelRequest(
+            instructions="You review robot pick-and-place executions and write lessons for the next attempts.",
+            prompt="(replay)", output_schema=Lessons, replay_key="lab05-4/F/lessons"))
+        extra["experience"] = "Lessons from past executions of this task:\n" + "\n".join(f"- {x}" for x in les.parsed.lessons)
+    instructions = build(CONDITIONS[cond], extra) + "\n" + ACTIONS
+    blocks = {"A": "로봇 이름만", "F": "로봇 이름 + 좌표계 + 작업 영역 + 물체 크기 + 성공 기준 + 경험 교훈 4개"}
+    backend.reset(seed=seed)
+    nar = Narrator(backend, f"조건 {cond} · 트레이 과제 · seed {seed}")
+    nar.show(f"지시문: {blocks.get(cond, cond)} (약 {approx_tokens(instructions)}토큰)",
+             "로봇 상태와 물체 위치는 모든 조건에서 같다. 다른 것은 지시문의 배경 지식뿐", hold_s=3.0)
+    st = robot.get_state()
+    res = DirectModel(model, nar).generate(ModelRequest(
+        instructions=instructions, prompt=f"Task: {TRAY_TASK}\nState:\n{state_text(st)}",
+        output_schema=ChunkOut, replay_key=f"lab05-4/{cond}/seed{seed}"))
+    n_fail = 0
+    for a in res.parsed.actions:
+        if a.kind == "done":
+            break
+        r = execute(robot, a)
+        if not r.get("ok", False):
+            n_fail += 1
+            nar.show("이동이 목표에 못 미쳐 멈춤", (r.get("message") or "")[:80] + " — 계획은 그대로 이어서 실행", hold_s=1.5)
+    end = robot.get_state()
+    ok = bool(evaluate_block(end, "red_block")["on_tray"]) and not end["holding"]
+    nar.show("결과: " + ("성공" if ok else "실패") + f" · 도착 못 한 이동 {n_fail}회", "판정은 끝난 뒤 시뮬레이터 상태로만 함",
+             hold_s=3.0)
+    return {"success": ok, "failed_moves": n_fail, "input_tokens": res.input_tokens,
+            "instruction_tokens": approx_tokens(instructions)}
+
+
+def run_stream_episode(backend, robot, model, agent, ep, clock, max_calls):
+    """07-4의 작업 흐름 중 ep번째 작업. accumulating은 0~ep-1번 실측 기록으로 Memory를 채운 뒤 실행한다."""
+    from ch07.accumulate import stream
+    from ch07.compare import COLORS, task_text
+    from harness.memory import MemoryManager, to_experience
+    _, scenario, obj, seed = stream(ep + 1)[ep]
+    task = task_text(obj)
+    extra, n_mem, retrieved = {}, 0, []
+    cond = "agentic"
+    if agent == "accumulating":
+        cond = "memory"  # 07-4에서는 Skill이 승인되지 않아 끝까지 memory 조건이었다
+        trace = ROOT / "ch07" / "replay" / "lab07-4_trace" / "accumulating_episodes.jsonl"
+        recs = [json.loads(x) for x in trace.read_text(encoding="utf-8").splitlines() if x.strip()]
+        mem = MemoryManager(":memory:")
+        for r in recs[:ep]:
+            mem.add(to_experience(r, source="lab07-4"))
+        n_mem = len(mem)
+        retrieved = mem.search(task, obj=obj, k=3)
+        if retrieved:
+            extra["experience"] = mem.format_for_prompt(retrieved)
+    names = CONDITIONS["E"] + (["experience"] if "experience" in extra else [])
+    instructions = build(names, extra)
+    backend.reset(seed=seed)
+    nar = Narrator(backend, f"{agent} · ep{ep} {scenario} ({SCENARIO_KO[scenario]}) · {COLORS[obj]} 블록 · seed {seed}")
+    backend.narrator = nar
+    if agent == "accumulating":
+        found = ", ".join(f"{r['id'].split('/')[-2]} {'성공' if r['success'] else '실패'}" for r in retrieved)
+        nar.show(f"Memory 경험 {n_mem}건 중 {len(retrieved)}건을 찾아 지시문에 붙임", f"찾은 경험: {found}", hold_s=3.0)
+    else:
+        nar.show("경험 없이 시작 (6장 Agentic Policy 그대로)", f"과제: {task}", hold_s=3.0)
+    rec = run_agentic(robot, backend, model, scenario, seed, instructions, max_calls, clock, task=task, obj=obj,
+                      key=f"lab07-4/{agent}/{cond}/{obj}/{scenario}/seed{seed}", on_call=nar.on_call)
+    end = backend.get_state()
+    ok = bool(evaluate_block(asdict(end), obj)["on_tray"]) and not end.holding
+    nar.show("결과: " + ("성공" if ok else "실패") + f" · AI 호출 {rec['model_calls']}회 · 가드 거절 {rec['guard_rejections']}회",
+             "판정은 끝난 뒤 시뮬레이터 상태로만 함", hold_s=3.0)
+    backend.narrator = None
+    return {"agent": agent, "episode": ep, "scenario": scenario, "object": obj, "seed": seed, "success": ok,
+            "model_calls": rec["model_calls"], "input_tokens": rec["input_tokens"],
+            "guard_rejections": rec["guard_rejections"], "memory": n_mem, "retrieved": [r["id"] for r in retrieved]}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("lab", choices=list(LABS))
     ap.add_argument("--mode", choices=["replay", "auto"], default="replay")
     ap.add_argument("--url", default="http://127.0.0.1:8800")
+    ap.add_argument("--backend", choices=["http", "fake"], default="http", help="fake: 녹화 전에 기록 재생이 되는지 확인")
     ap.add_argument("--max-calls", type=int, default=30)
     args = ap.parse_args()
 
@@ -156,14 +245,25 @@ def main():
     load_dotenv(ROOT / ".env")
     inner = OpenAIAdapter() if args.mode == "auto" else None
     model = ReplayAdapter(inner, ROOT / spec["log"], mode=args.mode, model=None if inner else "gpt-6.2-astra")
-    backend = RecordingBackend(make_backend("http", args.url))
-    backend.configure(idle_physics=True)
+    backend = RecordingBackend(make_backend(args.backend, args.url))
+    if args.backend == "http":
+        backend.configure(idle_physics=True)
     robot = RobotAPI(backend, log_path=ROOT / "logs" / f"{args.lab}_video_actions.jsonl")
     clock = lambda: backend.get_state().sim_time_s  # noqa: E731
     extra = {"task_criteria": CRITERIA[spec["criteria"]]} if spec["criteria"] else None
     instructions = build(CONDITIONS["E"], extra) if extra else build(CONDITIONS["E"])
 
     for policy, scenario, seed, key in spec["episodes"]:
+        if policy in ("ablation", "stream07"):
+            t0 = time.perf_counter()
+            if policy == "ablation":
+                rec = run_ablation_episode(backend, robot, model, scenario, seed)
+            else:
+                rec = run_stream_episode(backend, robot, model, scenario, seed, clock, args.max_calls)
+            print(json.dumps({"lab": args.lab, "case": scenario, "seed": seed, **rec,
+                              "wall_s": round(time.perf_counter() - t0, 1)}, ensure_ascii=False), flush=True)
+            backend.home()
+            continue
         if policy == "cap":
             t0 = time.perf_counter()
             rec = run_cap_episode(backend, model, scenario, seed, args.url)
