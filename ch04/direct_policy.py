@@ -149,6 +149,10 @@ def perceive(backend, model, seed, gt_objects, gt_yaws, obs_mode):
     return est, None, meta
 
 
+LABEL = {"ee_step": "EE 한 걸음 (행동마다 모델 호출)", "ee_chunk": "EE Chunk (모델 1회 호출)",
+         "joint_chunk": "관절 Chunk (모델 1회 호출)"}  # 영상(annotate) 표시용
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["record", "replay", "auto"], default="replay")
@@ -194,7 +198,7 @@ def main():
         def run(a, reason: str, ai_calls: int, latency: float, tokens: str):
             nonlocal n_act, n_rej, n_fail
             if annotate:
-                annotate(instruction=TASK, call_text=call_text(a), understanding=reason, latency_s=latency,
+                annotate(instruction=f"{TASK} · {LABEL[args.policy]} · seed {seed}", call_text=call_text(a), understanding=reason, latency_s=latency,
                          tokens=tokens, ai_calls=ai_calls)
             r = execute(robot, a)
             n_act += 1

@@ -48,7 +48,7 @@ def parse_seeds(text: str) -> list[int]:
 
 
 def episode(cond, robot, backend, model, scenario, seed, obj, max_calls, clock, memory=None, registry=None,
-            key_prefix="lab07"):
+            key_prefix="lab07", on_call=None):
     """한 에피소드를 실행하고 결과 레코드를 돌려준다. memory·registry는 조건에 따라 쓴다."""
     task = task_text(obj)
     extra, tools, retrieved = {}, [], []
@@ -76,7 +76,7 @@ def episode(cond, robot, backend, model, scenario, seed, obj, max_calls, clock, 
     t0, sim0 = time.perf_counter(), st.sim_time_s
     rec = run_agentic(robot, backend, model, scenario, seed, instructions, max_calls, clock, task=task, obj=obj,
                       key=f"{key_prefix}/{cond}/{obj}/{scenario}/seed{seed}", extra_tools=tools,
-                      on_runner=runner)
+                      on_runner=runner, on_call=on_call)  # on_call: 영상 녹화용 (tools/record_lab.py)
     end = backend.get_state()
     ev = evaluate_block(asdict(end), obj)
     return {"condition": cond, "scenario": scenario, "seed": seed, "object": obj, "task": task,

@@ -1,10 +1,13 @@
-"""실습 영상 녹화 (lab03-4, lab05-4, lab06-5, lab07-4, lab09-2~5, lab10-1~3).
+"""실습 영상 녹화 (lab03-4, lab05-4, lab06-1, lab06-5, lab07-2~4, lab09-2~5, lab10-1~3). lab04-1·2는 ch04/direct_policy.py로 녹화.
 
 녹화 모드로 띄운 Robot API 서버(RECORD=1 ./run.sh robot_server.py)에 대고 실행합니다.
 모델 응답은 책에 실린 기록을 재생하고(--mode replay, API 비용 0), 로봇은 Isaac Sim에서 실제로 움직입니다.
 도구 호출마다 서버에 annotate를 보내 영상의 02 Agent Decision 칸에 AI 판단을 표시합니다.
 
     python tools/record_lab.py lab06-5      # Agentic: 벽 출현(obstacle seed 0) → 블록 떨어뜨림(drop seed 0)
+    python tools/record_lab.py lab06-1      # 교란 없음 seed 1: Direct → Agentic (Safety Guard 거절 후 높이 바꿈)
+    python tools/record_lab.py lab07-2      # Skill 검증 obstacle seed 1: v1(거절) → v2(승인), 모델 호출 없음
+    python tools/record_lab.py lab07-3      # 초록 블록 obstacle seed 10: Agentic → Ontology → Hybrid
     python tools/record_lab.py lab09-2      # drop seed 30: Direct → Agentic
     python tools/record_lab.py lab09-3      # drop: Qwen3.8-27B(seed 30) → gpt-5.6-luna(seed 32) → Qwen3.5-9B(seed 31)
     python tools/record_lab.py lab09-4      # drop seed 30: Skill 재사용 → 도구 결과 요약(history window 3)
@@ -53,6 +56,17 @@ LABS = {
                 "episodes": [("stream07", "static", 21, None), ("stream07", "accumulating", 21, None)]},
     "lab06-5": {"log": "ch06/replay/lab06.jsonl", "criteria": None,
                 "episodes": [("agentic", "obstacle", 0, None), ("agentic", "drop", 0, None)]},
+    "lab06-1": {"log": "ch06/replay/lab06.jsonl", "criteria": None,
+                "episodes": [("direct", "normal", 1, None), ("agentic", "normal", 1, None)]},
+    # 07-2: 모델 호출 없이 Skill 후보만 실행하는 시뮬레이션 검증 ("skillval", (Skill 키, 시나리오), seed, None)
+    "lab07-2": {"log": None, "criteria": None,
+                "episodes": [("skillval", ("place_cube_on_surface_v1", "obstacle"), 1, None),
+                             ("skillval", ("place_cube_on_surface_v2", "obstacle"), 1, None)]},
+    # 07-3: ch07/compare.py와 같은 조건·같은 replay key ("ch07", (조건, 물체, 시나리오), seed, None)
+    "lab07-3": {"log": "ch07/replay/lab07.jsonl", "criteria": None,
+                "episodes": [("ch07", ("agentic", "green_block", "obstacle"), 10, None),
+                             ("ch07", ("ontology", "green_block", "obstacle"), 10, None),
+                             ("ch07", ("hybrid", "green_block", "obstacle"), 10, None)]},
     "lab09-2": {"log": "ch09/replay/lab09-2.jsonl", "criteria": "tray",
                 "episodes": [("direct", "drop", 30, "lab09/tray/direct/drop/seed30"),
                              ("agentic", "drop", 30, "lab09/tray/agentic/drop/seed30")]},
@@ -112,6 +126,59 @@ def run_ch10_episode(backend, robot, model, project, task, method, scenario, see
     backend.narrator = None
     return {k: rec.get(k) for k in ("success", "judge_note", "model_calls", "input_tokens", "actions",
                                     "guard_rejections", "disturbance")}
+
+
+CH07_KO = {"agentic": "Agentic (지식 없음)", "ontology": "Ontology (그래프에서 필요한 지식만)",
+           "hybrid": "Hybrid (Ontology + Skill)", "prompt": "Prompt (지식 전체)", "skill": "Skill"}
+
+
+def run_skillval_episode(backend, robot, skill_key, scenario, seed):
+    """07-2 시뮬레이션 검증 한 번: 모델을 부르지 않고 Skill 후보 코드만 실행한다 (ch07/make_skill.py validate와 같음)."""
+    from ch06.agentic_policy import Disturber
+    from ch07.make_skill import TRAY_ARGS
+    from harness.skill_registry import SkillRegistry, run_skill_code
+    reg = SkillRegistry(str(ROOT / "ch07" / "skills" / "http"))
+    meta = reg.index.get(skill_key)
+    status = {"approved": "승인됨", "rejected": "거절됨"}.get((meta or {}).get("status"), "")
+    backend.reset(seed=seed)
+    nar = Narrator(backend, f"Skill 검증 · {skill_key} ({status}) · {scenario} ({SCENARIO_KO[scenario]}) · seed {seed}")
+    backend.narrator = nar
+    nar.show("시뮬레이션 검증: Skill 코드만 실행", "모델 호출 없음. 4 시나리오 × 3 seed를 모두 통과해야 등록", hold_s=2.5)
+    nar.skill_note = "Skill 코드가 직접 낸 로봇 명령 (모델 호출 없음)"
+    nar.show("Skill 실행 시작", nar.skill_note)
+    dist = Disturber(backend, scenario, "red_block")
+    res = run_skill_code(reg.code(skill_key), robot, {"object": "red_block", **TRAY_ARGS}, after_action=dist)
+    nar.skill_note = None
+    end = backend.get_state()
+    ok = bool(evaluate_block(asdict(end), "red_block")["on_tray"]) and not end.holding
+    nar.show(f"Skill 종료: ok={res['ok']} · {res['message']}"[:70], "Skill이 돌려준 결과", hold_s=2.0)
+    nar.show("결과: " + ("성공 (블록이 트레이 안)" if ok else "실패 (블록이 트레이 밖)"),
+             "판정은 끝난 뒤 시뮬레이터 상태로만 함", hold_s=3.0)
+    backend.narrator = None
+    return {"success": ok, "skill_ok": res["ok"], "message": res["message"], "robot_calls": res["robot_calls"],
+            "disturbance": dist.event}
+
+
+def run_ch07_episode(backend, robot, model, cond, obj, scenario, seed, clock, max_calls):
+    """07-3 비교 한 에피소드 (ch07/compare.py episode를 그대로 부른다)."""
+    from ch07.compare import episode, task_text
+    from harness.memory import MemoryManager
+    from harness.skill_registry import SkillRegistry
+    memory = MemoryManager(str(ROOT / "ch07" / "memory" / "experiences.jsonl")) if cond != "agentic" else None
+    registry = SkillRegistry(str(ROOT / "ch07" / "skills" / "http")) if cond in ("skill", "hybrid") else None
+    nar = Narrator(backend, f"{CH07_KO.get(cond, cond)} · {scenario} ({SCENARIO_KO[scenario]}) · seed {seed}")
+    backend.narrator = nar
+    backend.reset(seed=seed)
+    intro = {"agentic": "6장 Agentic 그대로: 경험·Skill 정보 없음",
+             "ontology": "지식 그래프에서 이 과제에 필요한 제약·경험만 꺼내 지시문에 넣음",
+             "hybrid": "Ontology 지식 + 검증된 Skill(run_skill) 도구"}.get(cond, cond)
+    nar.show(f"과제: {task_text(obj)}", intro, hold_s=2.5)
+    rec = episode(cond, robot, backend, model, scenario, seed, obj, max_calls, clock, memory, registry,
+                  on_call=nar.on_call)
+    nar.show("결과: " + ("성공" if rec["success"] else "실패"), "판정은 끝난 뒤 시뮬레이터 상태로만 함", hold_s=3.0)
+    backend.narrator = None
+    return {k: rec.get(k) for k in ("success", "model_calls", "input_tokens", "guard_rejections", "skill_calls",
+                                    "disturbance", "instructions_chars")}
 
 
 def run_ch09_episode(backend, robot, ep, seed, clock, max_calls, mode):
@@ -369,6 +436,16 @@ def main():
     instructions = build(CONDITIONS["E"], extra) if extra else build(CONDITIONS["E"])
 
     for policy, scenario, seed, key in spec["episodes"]:
+        if policy in ("skillval", "ch07"):
+            t0 = time.perf_counter()
+            if policy == "skillval":
+                rec = run_skillval_episode(backend, robot, *scenario, seed)
+            else:
+                rec = run_ch07_episode(backend, robot, model, *scenario, seed, clock, args.max_calls)
+            print(json.dumps({"lab": args.lab, "case": list(scenario), "seed": seed, **rec,
+                              "wall_s": round(time.perf_counter() - t0, 1)}, ensure_ascii=False), flush=True)
+            backend.home()
+            continue
         if policy == "ch09":
             t0 = time.perf_counter()
             rec = run_ch09_episode(backend, robot, scenario, seed, clock, args.max_calls, args.mode)
