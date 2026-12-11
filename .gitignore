@@ -13,3 +13,6 @@ logs/
 *.usd.bak
 .DS_Store
 Thumbs.db
+
+# Free Mode(make_skill.py --mode replay)가 만드는 산출물
+ch07/skills/fake/
